@@ -52,30 +52,7 @@
       <fieldset class="branch-group">
         <legend>常用网点名称</legend>
         <p>网点目录已预置，可直接选择具体网点。若 2027 年预约公告调整了名称，可选“列表外网点”后手动填写。</p>
-
-        <label class="input-group">
-          <span>工商银行</span>
-          <select id="branchIcbc"></select>
-          <input id="branchIcbcCustom" class="custom-branch" type="text" autocomplete="off" placeholder="填写预约页面显示的网点名称" hidden>
-        </label>
-
-        <label class="input-group">
-          <span>交通银行</span>
-          <select id="branchBankcomm"></select>
-          <input id="branchBankcommCustom" class="custom-branch" type="text" autocomplete="off" placeholder="填写预约页面显示的网点名称" hidden>
-        </label>
-
-        <label class="input-group">
-          <span>邮储银行</span>
-          <select id="branchPsbc"></select>
-          <input id="branchPsbcCustom" class="custom-branch" type="text" autocomplete="off" placeholder="填写预约页面显示的网点名称" hidden>
-        </label>
-
-        <label class="input-group">
-          <span>华夏银行</span>
-          <select id="branchHxb"></select>
-          <input id="branchHxbCustom" class="custom-branch" type="text" autocomplete="off" placeholder="填写预约页面显示的网点名称" hidden>
-        </label>
+        <div id="branchFields"></div>
       </fieldset>
 
       <p id="formError" class="form-error" role="alert"></p>
@@ -85,7 +62,12 @@
       </div>
     </form>
   </main>
-  <script src="branch-catalog.js"></script>
+  <script src="shared/bank-registry.js"></script>
+  <script src="banks/icbc/config.js"></script>
+  <script src="banks/bankcomm/config.js"></script>
+  <script src="banks/psbc/config.js"></script>
+  <script src="banks/hxb/config.js"></script>
+  <script src="shared/storage.js"></script>
   <script src="edit.js"></script>
 </body>
 </html>

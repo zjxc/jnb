@@ -1,0 +1,1010 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+
+function readText(relativePath) {
+  return fs.readFileSync(path.join(ROOT, relativePath), 'utf8');
+}
+
+function plain(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function extractHtmlScripts(htmlPath) {
+  const html = readText(htmlPath);
+  const matches = [...html.matchAll(/<script\s+src="([^"]+)"/g)];
+  return matches.map(match => match[1]);
+}
+
+function createFakeDom({ url = 'https://example.com/' } = {}) {
+  const parsedUrl = new URL(url);
+
+  class FakeEvent {
+    constructor(type, init = {}) {
+      this.type = type;
+      this.bubbles = Boolean(init.bubbles);
+      this.cancelable = Boolean(init.cancelable);
+      this.key = init.key;
+      this.code = init.code;
+      this.keyCode = init.keyCode;
+      this.which = init.which;
+      this.defaultPrevented = false;
+      this._stopped = false;
+    }
+    preventDefault() {
+      this.defaultPrevented = true;
+    }
+    stopPropagation() {
+      this._stopped = true;
+    }
+  }
+
+  class FakeClassList {
+    constructor(el) {
+      this._el = el;
+      this._set = new Set();
+    }
+    add(...names) {
+      for (const name of names) {
+        if (name) this._set.add(name);
+      }
+      this._sync();
+    }
+    remove(...names) {
+      for (const name of names) this._set.delete(name);
+      this._sync();
+    }
+    contains(name) {
+      return this._set.has(name);
+    }
+    setFromString(str) {
+      this._set = new Set(String(str || '').trim().split(/\s+/).filter(Boolean));
+    }
+    toString() {
+      return [...this._set].join(' ');
+    }
+    _sync() {
+      this._el._className = this.toString();
+    }
+  }
+
+  class FakeElement {
+    constructor(tagName, attrs = {}) {
+      this.tagName = tagName.toUpperCase();
+      this.attributes = new Map();
+      this.children = [];
+      this.parentElement = null;
+      this.style = {};
+      this.dataset = {};
+      this.classList = new FakeClassList(this);
+      this._className = '';
+      this._textContent = '';
+      this._value = '';
+      this.disabled = false;
+      this.readOnly = false;
+      this.hidden = false;
+      this.required = false;
+      this.type = '';
+      this.id = '';
+      this.name = '';
+      this.placeholder = '';
+      this.title = '';
+      this.href = '';
+      this.target = '';
+      this.rel = '';
+      this.label = '';
+      this._visible = true;
+      this._listeners = new Map();
+      this._onClick = null;
+
+      for (const [k, v] of Object.entries(attrs)) {
+        if (k === 'class' || k === 'className') this.className = v;
+        else if (k === 'textContent') this._textContent = v;
+        else if (k === 'visible') this._visible = v;
+        else if (k === 'value') this._value = v;
+        else if (k in this) {
+          this[k] = v;
+          if (typeof v === 'string') this.attributes.set(k, v);
+        } else {
+          this.attributes.set(k, String(v));
+        }
+      }
+    }
+
+    get className() {
+      return this._className;
+    }
+    set className(val) {
+      this._className = String(val || '');
+      this.classList.setFromString(this._className);
+    }
+
+    get value() {
+      return this._value;
+    }
+    set value(val) {
+      this._value = String(val ?? '');
+    }
+
+    get textContent() {
+      if (this.children.length === 0) return this._textContent;
+      return this._textContent + this.children.map(c => c.textContent).join('');
+    }
+    set textContent(val) {
+      this._textContent = String(val ?? '');
+      this.children = [];
+    }
+
+    get innerText() {
+      return this.textContent;
+    }
+
+    get isConnected() {
+      let cur = this;
+      while (cur) {
+        if (cur === doc.documentElement) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    }
+
+    get options() {
+      return this.querySelectorAll('option');
+    }
+
+    get selectedOptions() {
+      return this.options.filter(opt => opt.value === this.value);
+    }
+
+    getAttribute(name) {
+      if (name === 'id') return this.id || null;
+      if (name === 'name') return this.name || null;
+      if (name === 'placeholder') return this.placeholder || null;
+      if (name === 'title') return this.title || null;
+      if (name === 'type') return this.type || null;
+      return this.attributes.has(name) ? this.attributes.get(name) : null;
+    }
+
+    setAttribute(name, value) {
+      const str = String(value);
+      this.attributes.set(name, str);
+      if (name === 'id') this.id = str;
+      if (name === 'placeholder') this.placeholder = str;
+      if (name === 'title') this.title = str;
+      if (name === 'type') this.type = str;
+    }
+
+    append(...nodes) {
+      for (const node of nodes) {
+        if (node.parentElement) node.remove();
+        node.parentElement = this;
+        this.children.push(node);
+      }
+      notifyObservers();
+    }
+
+    replaceChildren(...nodes) {
+      for (const child of this.children) child.parentElement = null;
+      this.children = [];
+      this.append(...nodes);
+    }
+
+    remove() {
+      if (!this.parentElement) return;
+      const idx = this.parentElement.children.indexOf(this);
+      if (idx >= 0) this.parentElement.children.splice(idx, 1);
+      this.parentElement = null;
+      notifyObservers();
+    }
+
+    contains(node) {
+      let cur = node;
+      while (cur) {
+        if (cur === this) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    }
+
+    getClientRects() {
+      let cur = this;
+      while (cur) {
+        if (!cur._visible || cur.hidden || cur.style.display === 'none') return [];
+        cur = cur.parentElement;
+      }
+      return [{ width: 100, height: 30 }];
+    }
+
+    checkVisibility() {
+      return this.getClientRects().length > 0 && this.style.visibility !== 'hidden';
+    }
+
+    addEventListener(type, fn) {
+      if (!this._listeners.has(type)) this._listeners.set(type, new Set());
+      this._listeners.get(type).add(fn);
+    }
+
+    removeEventListener(type, fn) {
+      this._listeners.get(type)?.delete(fn);
+    }
+
+    dispatchEvent(event) {
+      let cur = this;
+      while (cur) {
+        const list = [...(cur._listeners.get(event.type) || [])];
+        for (const fn of list) fn(event);
+        if (!event.bubbles || event._stopped) break;
+        cur = cur.parentElement;
+      }
+      return !event.defaultPrevented;
+    }
+
+    focus() {
+      doc.activeElement = this;
+      this.dispatchEvent(new FakeEvent('focus'));
+    }
+
+    blur() {
+      if (doc.activeElement === this) doc.activeElement = doc.body;
+      this.dispatchEvent(new FakeEvent('blur'));
+    }
+
+    click() {
+      if (this._onClick) this._onClick(this);
+      this.dispatchEvent(new FakeEvent('click', { bubbles: true }));
+    }
+
+    matches(selectorList) {
+      return selectorList.split(',').some(sel => matchesComplexSelector(this, sel.trim()));
+    }
+
+    closest(selectorList) {
+      let cur = this;
+      while (cur) {
+        if (cur.matches(selectorList)) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
+    }
+
+    querySelector(selectorList) {
+      return this.querySelectorAll(selectorList)[0] || null;
+    }
+
+    querySelectorAll(selectorList) {
+      const results = [];
+      const walk = node => {
+        for (const child of node.children) {
+          if (child.matches(selectorList)) results.push(child);
+          walk(child);
+        }
+      };
+      walk(this);
+      return results;
+    }
+  }
+
+  function matchesSimpleSelector(el, simple) {
+    if (!simple) return false;
+    let remaining = simple;
+
+    const notMatches = [];
+    remaining = remaining.replace(/:not\(([^)]+)\)/g, (_, inner) => {
+      notMatches.push(inner.trim());
+      return '';
+    });
+
+    for (const excluded of notMatches) {
+      if (matchesSimpleSelector(el, excluded)) return false;
+    }
+
+    const attrs = [];
+    remaining = remaining.replace(/\[([^\]]+)\]/g, (_, content) => {
+      attrs.push(content.trim());
+      return '';
+    });
+
+    const tokens = remaining.match(/(?:^[a-zA-Z0-9_-]+)|(?:[.#][a-zA-Z0-9_-]+)/g) || [];
+    for (const token of tokens) {
+      if (token.startsWith('#')) {
+        if (el.id !== token.slice(1)) return false;
+      } else if (token.startsWith('.')) {
+        if (!el.classList.contains(token.slice(1))) return false;
+      } else {
+        if (el.tagName !== token.toUpperCase()) return false;
+      }
+    }
+
+    for (const attrExpr of attrs) {
+      const match = /^([a-zA-Z0-9_-]+)(?:(\*?=)"([^"]*)"(?:\s+([iI]))?)?$/.exec(attrExpr);
+      if (!match) return false;
+      const [, attrName, op, expected, flag] = match;
+      const actual = attrName === 'readonly'
+        ? (el.readOnly ? '' : null)
+        : attrName === 'disabled'
+          ? (el.disabled ? '' : null)
+          : el.getAttribute(attrName);
+      if (actual === null || actual === undefined) return false;
+      if (op === '=') {
+        if (flag ? actual.toLowerCase() !== expected.toLowerCase() : actual !== expected) return false;
+      } else if (op === '*=') {
+        if (flag ? !actual.toLowerCase().includes(expected.toLowerCase()) : !actual.includes(expected)) return false;
+      }
+    }
+
+    return true;
+  }
+
+  function matchesComplexSelector(el, selector) {
+    const parts = selector.split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return false;
+    if (!matchesSimpleSelector(el, parts[parts.length - 1])) return false;
+    let cur = el.parentElement;
+    for (let i = parts.length - 2; i >= 0; i -= 1) {
+      while (cur && !matchesSimpleSelector(cur, parts[i])) {
+        cur = cur.parentElement;
+      }
+      if (!cur) return false;
+      cur = cur.parentElement;
+    }
+    return true;
+  }
+
+  const observers = new Set();
+  function notifyObservers() {
+    for (const obs of [...observers]) obs._trigger();
+  }
+
+  class FakeMutationObserver {
+    constructor(cb) {
+      this._cb = cb;
+    }
+    observe() {
+      observers.add(this);
+    }
+    disconnect() {
+      observers.delete(this);
+    }
+    _trigger() {
+      queueMicrotask(() => {
+        if (observers.has(this)) this._cb([]);
+      });
+    }
+  }
+
+  const doc = {
+    documentElement: new FakeElement('html'),
+    body: new FakeElement('body'),
+    activeElement: null,
+    _listeners: new Map(),
+    createElement(tag) {
+      return new FakeElement(tag);
+    },
+    getElementById(id) {
+      return this.documentElement.querySelector(`#${id}`);
+    },
+    querySelector(sel) {
+      return this.documentElement.querySelector(sel);
+    },
+    querySelectorAll(sel) {
+      return this.documentElement.querySelectorAll(sel);
+    },
+    addEventListener(type, fn) {
+      if (!this._listeners.has(type)) this._listeners.set(type, new Set());
+      this._listeners.get(type).add(fn);
+    },
+    dispatchEvent(event) {
+      for (const fn of this._listeners.get(event.type) || []) fn(event);
+    }
+  };
+  doc.documentElement.append(doc.body);
+  doc.activeElement = doc.body;
+
+  const messageListeners = [];
+  const storageData = {};
+  const storageListeners = [];
+
+  const chrome = {
+    runtime: {
+      lastError: null,
+      getURL(p) {
+        return `chrome-extension://test/${p}`;
+      },
+      onMessage: {
+        addListener(fn) {
+          messageListeners.push(fn);
+        }
+      }
+    },
+    storage: {
+      local: {
+        get(keys, cb) {
+          if (typeof keys === 'string') {
+            cb({ [keys]: storageData[keys] });
+          } else if (Array.isArray(keys)) {
+            const out = {};
+            for (const k of keys) out[k] = storageData[k];
+            cb(out);
+          } else {
+            cb({ ...storageData });
+          }
+        },
+        set(values, cb) {
+          Object.assign(storageData, values);
+          if (cb) cb();
+        },
+        remove(keys, cb) {
+          for (const k of Array.isArray(keys) ? keys : [keys]) delete storageData[k];
+          if (cb) cb();
+        }
+      },
+      onChanged: {
+        addListener(fn) {
+          storageListeners.push(fn);
+        }
+      }
+    },
+    tabs: {
+      query(queryInfo, cb) {
+        cb([{ id: 1, url }]);
+      },
+      sendMessage(tabId, msg, cb) {
+        cb({ success: true, filled: [], missing: [], reminder: '' });
+      }
+    },
+    windows: {
+      create() {}
+    }
+  };
+
+  const win = {
+    location: {
+      href: parsedUrl.href,
+      hostname: parsedUrl.hostname,
+      pathname: parsedUrl.pathname,
+      hash: parsedUrl.hash,
+      search: parsedUrl.search
+    },
+    document: doc,
+    chrome,
+    Event: FakeEvent,
+    KeyboardEvent: FakeEvent,
+    MutationObserver: FakeMutationObserver,
+    URL,
+    URLSearchParams,
+    Blob,
+    console,
+    setTimeout(fn, delay, ...args) {
+      const timer = setTimeout(fn, delay, ...args);
+      if (delay >= 5000 && typeof timer.unref === 'function') timer.unref();
+      return timer;
+    },
+    clearTimeout,
+    queueMicrotask,
+    confirm: () => true,
+    close: () => {},
+    getComputedStyle(el) {
+      return { visibility: el.style.visibility || 'visible' };
+    }
+  };
+  win.window = win;
+  win.globalThis = win;
+
+  function loadScripts(scriptPaths) {
+    const context = vm.createContext(win);
+    for (const relPath of scriptPaths) {
+      const code = readText(relPath);
+      vm.runInContext(code, context, { filename: relPath });
+    }
+    return context;
+  }
+
+  async function sendRuntimeMessage(message) {
+    return new Promise((resolve, reject) => {
+      if (messageListeners.length === 0) {
+        reject(new Error('No chrome.runtime.onMessage listener registered'));
+        return;
+      }
+      let settled = false;
+      const done = response => {
+        if (!settled) {
+          settled = true;
+          resolve(response);
+        }
+      };
+      const listener = messageListeners[0];
+      const keepAlive = listener(message, {}, done);
+      if (keepAlive === false && !settled) {
+        resolve(undefined);
+      }
+    });
+  }
+
+  return {
+    win,
+    doc,
+    chrome,
+    storageData,
+    FakeElement,
+    loadScripts,
+    sendRuntimeMessage,
+    messageListeners
+  };
+}
+
+test('manifest.json 结构、脚本路径、域名权限与银行配置完全一致', () => {
+  const manifest = JSON.parse(readText('manifest.json'));
+  assert.equal(manifest.manifest_version, 3);
+  assert.equal(manifest.content_scripts.length, 4);
+
+  const popupScripts = extractHtmlScripts('popup.html');
+  const editScripts = extractHtmlScripts('edit.html');
+
+  for (const script of [...popupScripts, ...editScripts]) {
+    assert.ok(fs.existsSync(path.join(ROOT, script)), `缺少脚本文件: ${script}`);
+  }
+
+  for (const entry of manifest.content_scripts) {
+    for (const script of entry.js) {
+      assert.ok(fs.existsSync(path.join(ROOT, script)), `manifest 引用的脚本不存在: ${script}`);
+    }
+  }
+
+  // 加载所有银行 config.js 并核对 manifest host_permissions 与 content_scripts 覆盖率
+  const env = createFakeDom();
+  const bankConfigScripts = popupScripts.filter(s => s.startsWith('banks/') || s === 'shared/bank-registry.js');
+  env.loadScripts(bankConfigScripts);
+
+  const banks = env.win.JNB.listBanks();
+  assert.deepEqual(plain(banks.map(b => b.key)), ['icbc', 'bankcomm', 'psbc', 'hxb']);
+
+  const hostPermissionHosts = new Set(
+    manifest.host_permissions.map(pattern => new URL(pattern.replace(/\*$/, '')).hostname)
+  );
+  const contentScriptHosts = new Set(
+    manifest.content_scripts.flatMap(entry =>
+      entry.matches.map(pattern => new URL(pattern.replace(/\*$/, '')).hostname)
+    )
+  );
+
+  for (const bank of banks) {
+    assert.ok(bank.label.length > 0);
+    assert.ok(bank.hosts.length > 0);
+    assert.ok(bank.links.length > 0);
+    assert.ok(bank.branches.length > 0);
+    for (const host of bank.hosts) {
+      assert.ok(hostPermissionHosts.has(host), `host_permissions 缺少 ${host}`);
+      assert.ok(contentScriptHosts.has(host), `content_scripts 缺少 ${host}`);
+    }
+  }
+
+  // 每个银行的 content_scripts 只注入该银行自身的脚本
+  for (const entry of manifest.content_scripts) {
+    const bankScripts = entry.js.filter(s => s.startsWith('banks/'));
+    const bankFolders = new Set(bankScripts.map(s => s.split('/')[1]));
+    assert.equal(bankFolders.size, 1, `content_scripts 条目不应混入多个银行模块: ${entry.js.join(', ')}`);
+  }
+});
+
+test('shared/storage.js 资料归一化兼容已注册银行、旧字段与未知银行键', () => {
+  const env = createFakeDom();
+  env.loadScripts([
+    'shared/bank-registry.js',
+    'banks/icbc/config.js',
+    'banks/bankcomm/config.js',
+    'banks/psbc/config.js',
+    'banks/hxb/config.js',
+    'shared/storage.js'
+  ]);
+
+  const normalized = env.win.JNB.storage.normalizeProfile({
+    userName: ' 张三 ',
+    idCard: '32060219900101123x',
+    phone: ' 13800138000 ',
+    district: ' 崇川区 ',
+    appointmentQuantity: '8',
+    appointmentDate: '2027-01-06',
+    appointmentBranch: '旧版支行',
+    branches: {
+      icbc: ' 南通人民路支行 ',
+      ccb: ' 未来扩展支行 '
+    }
+  });
+
+  assert.equal(normalized.userName, '张三');
+  assert.equal(normalized.idCard, '32060219900101123X');
+  assert.equal(normalized.phone, '13800138000');
+  assert.equal(normalized.appointmentQuantity, 8);
+  assert.equal(normalized.legacyBranch, '旧版支行');
+  assert.deepEqual(plain(normalized.branches), {
+    icbc: '南通人民路支行',
+    bankcomm: '',
+    psbc: '',
+    hxb: '',
+    ccb: '未来扩展支行'
+  });
+});
+
+test('工商银行独立模块：按 manifest 隔离加载并完成表单回填', async () => {
+  const manifest = JSON.parse(readText('manifest.json'));
+  const icbcEntry = manifest.content_scripts.find(e => e.matches.some(m => m.includes('icbc.com.cn')));
+  const env = createFakeDom({ url: 'https://jnb.icbc.com.cn/ICBCCOINWEBPC/#/order' });
+  const { FakeElement, doc } = env;
+
+  const custName = new FakeElement('input', { id: 'custName' });
+  const paperNum = new FakeElement('input', { id: 'paperNum' });
+  const mobileno = new FakeElement('input', { id: 'mobileno' });
+  const bankSite = new FakeElement('select', { id: 'bankSite' });
+  bankSite.append(
+    new FakeElement('option', { value: '', textContent: '请选择网点' }),
+    new FakeElement('option', { value: '001', textContent: '南通人民路支行' })
+  );
+  const quantity = new FakeElement('select', { id: 'exchangeQuanlity' });
+  quantity.append(
+    new FakeElement('option', { value: '', textContent: '请选择' }),
+    new FakeElement('option', { value: '10', textContent: '10枚' })
+  );
+  const exchangeTime = new FakeElement('select', { id: 'exchangeTime' });
+  exchangeTime.append(
+    new FakeElement('option', { value: '', textContent: '请选择日期' }),
+    new FakeElement('option', { value: '2027-01-06', textContent: '2027年01月06日' })
+  );
+  doc.body.append(custName, paperNum, mobileno, bankSite, quantity, exchangeTime);
+
+  env.loadScripts(icbcEntry.js);
+  assert.deepEqual(plain(env.win.JNB.listBanks().map(b => b.key)), ['icbc']);
+
+  // 银行不匹配时拒绝执行
+  const mismatch = await env.sendRuntimeMessage({
+    action: 'fillAppointment',
+    bankKey: 'psbc',
+    profile: {}
+  });
+  assert.equal(mismatch.success, false);
+
+  const response = await env.sendRuntimeMessage({
+    action: 'fillAppointment',
+    bankKey: 'icbc',
+    profile: {
+      userName: '张三',
+      idCard: '32060219900101123X',
+      phone: '13800138000',
+      district: '崇川区',
+      appointmentQuantity: 10,
+      appointmentDate: '2027-01-06',
+      branches: { icbc: '南通人民路支行' }
+    }
+  });
+
+  assert.equal(response.success, true);
+  assert.equal(response.bankName, '工商银行');
+  assert.equal(response.branchStatus, 'selected');
+  assert.equal(response.dateStatus, 'selected');
+  assert.deepEqual(plain(response.missing), []);
+  assert.equal(custName.value, '张三');
+  assert.equal(paperNum.value, '32060219900101123X');
+  assert.equal(mobileno.value, '13800138000');
+  assert.equal(bankSite.value, '001');
+  assert.equal(quantity.value, '10');
+  assert.equal(exchangeTime.value, '2027-01-06');
+});
+
+test('邮储银行独立模块：使用专属 .e-select-* 下拉适配完成联动回填', async () => {
+  const manifest = JSON.parse(readText('manifest.json'));
+  const psbcEntry = manifest.content_scripts.find(e => e.matches.some(m => m.includes('psbc.com')));
+  const env = createFakeDom({ url: 'https://pbank.psbc.com/perbank/commemorativeCoinMake.gate' });
+  const { FakeElement, doc } = env;
+
+  const name = new FakeElement('input', { id: 'name' });
+  const idNo = new FakeElement('input', { id: 'idNo' });
+  const phone = new FakeElement('input', { id: 'phone' });
+  const num = new FakeElement('input', { id: 'num' });
+
+  const dropdownList = new FakeElement('div', { className: 'e-select-list', visible: false });
+  function makeCustomSelect(cls, options) {
+    const trigger = new FakeElement('div', { className: cls, textContent: '请选择' });
+    trigger._onClick = () => {
+      dropdownList._visible = true;
+      dropdownList.replaceChildren(...options.map(label => {
+        const item = new FakeElement('div', { className: 'e-select-list-item', textContent: label });
+        item._onClick = () => {
+          trigger.textContent = label;
+          dropdownList._visible = false;
+        };
+        return item;
+      }));
+    };
+    return trigger;
+  }
+
+  const province = makeCustomSelect('e-select-province', ['江苏省', '浙江省']);
+  const city = makeCustomSelect('e-select-city', ['南通市', '南京市']);
+  const country = makeCustomSelect('e-select-country', ['崇川区', '海门区']);
+  const branchWrap = new FakeElement('div', { id: 'branchSelect' });
+  const branch = makeCustomSelect('e-select-branch', ['南通市姚港路支行', '南通市人民西路支行']);
+  branchWrap.append(branch);
+  const dateWrap = new FakeElement('div', { id: 'edateSelect' });
+  const edate = makeCustomSelect('e-select-edate', ['2027-01-06', '2027-01-07']);
+  dateWrap.append(edate);
+
+  doc.body.append(name, idNo, phone, province, city, country, branchWrap, num, dateWrap, dropdownList);
+
+  env.loadScripts(psbcEntry.js);
+  const response = await env.sendRuntimeMessage({
+    action: 'fillAppointment',
+    bankKey: 'psbc',
+    profile: {
+      userName: '李四',
+      idCard: '320602199202021234',
+      phone: '13900139000',
+      district: '',
+      appointmentQuantity: 5,
+      appointmentDate: '2027-01-06',
+      branches: { psbc: '南通市姚港路支行' }
+    }
+  });
+
+  assert.equal(response.success, true);
+  assert.equal(response.bankName, '邮储银行');
+  assert.equal(response.branchStatus, 'selected');
+  assert.equal(response.dateStatus, 'selected');
+  assert.deepEqual(plain(response.missing), []);
+  assert.equal(province.textContent, '江苏省');
+  assert.equal(city.textContent, '南通市');
+  assert.equal(country.textContent, '崇川区');
+  assert.equal(branch.textContent, '南通市姚港路支行');
+  assert.equal(edate.textContent, '2027-01-06');
+  assert.equal(num.value, '5');
+});
+
+test('交通银行独立模块：非预约页拦截、2027 单页表单与旧多步个人信息页回填', async () => {
+  const manifest = JSON.parse(readText('manifest.json'));
+  const bankcommEntry = manifest.content_scripts.find(e => e.matches.some(m => m.includes('95559.com.cn')));
+
+  // 1. 非预约页应提示进入预约表单
+  const wrongPageEnv = createFakeDom({
+    url: 'https://apply.95559.com.cn/personbank/commemorativeOrderCoins/index.html#/home'
+  });
+  wrongPageEnv.loadScripts(bankcommEntry.js);
+  const wrongResp = await wrongPageEnv.sendRuntimeMessage({
+    action: 'fillAppointment',
+    bankKey: 'bankcomm',
+    profile: { userName: '王五', branches: { bankcomm: '南通分行营业部' } }
+  });
+  assert.equal(wrongResp.success, false);
+  assert.match(wrongResp.message, /请进入交行纪念币预约表单后再填写/);
+
+  // 2. 2027 单页预约表单
+  const env = createFakeDom({
+    url: 'https://apply.95559.com.cn/personbank/commemorativeOrderCoins/index.html#/order-coins'
+  });
+  const { FakeElement, doc } = env;
+
+  const menu = new FakeElement('div', { className: 'el-select-dropdown', visible: false });
+  doc.body.append(menu);
+
+  function addSelect(placeholder, options) {
+    const wrap = new FakeElement('div', { className: 'el-select' });
+    const input = new FakeElement('input', { placeholder });
+    input._onClick = () => {
+      menu._visible = true;
+      menu.replaceChildren(...options.map(({ label, fullText }) => {
+        const opt = new FakeElement('div', { className: 'el-select-dropdown__item' });
+        const span = new FakeElement('span', { title: label, textContent: fullText || label });
+        opt.append(span);
+        opt._onClick = () => {
+          input.value = label;
+          menu._visible = false;
+        };
+        return opt;
+      }));
+    };
+    wrap.append(input);
+    doc.body.append(wrap);
+    return input;
+  }
+
+  const provInput = addSelect('请选择省', [{ label: '江苏省' }]);
+  const cityInput = addSelect('请选择市', [{ label: '南通市' }]);
+  const distInput = addSelect('请选择区', [{ label: '崇川区' }]);
+  const branchInput = addSelect('请选择预约兑换的网点', [
+    { label: '南通分行营业部', fullText: '南通分行营业部 剩余 200' }
+  ]);
+
+  function addDetailRow(labelText, valueText) {
+    const row = new FakeElement('div', { className: 'el-form-item' });
+    row.append(
+      new FakeElement('label', { className: 'el-form-item__label', textContent: labelText }),
+      new FakeElement('div', { className: 'el-form-item__content', textContent: valueText })
+    );
+    doc.body.append(row);
+  }
+  addDetailRow('网点地址', '江苏省南通市崇川区人民中路78号');
+  addDetailRow('网点可预约数量', '200');
+
+  function addFieldRow(labelText, input) {
+    const row = new FakeElement('div', { className: 'el-form-item' });
+    row.append(
+      new FakeElement('label', { className: 'el-form-item__label', textContent: labelText }),
+      input
+    );
+    doc.body.append(row);
+    return input;
+  }
+
+  const nameWrap = new FakeElement('div', { className: 'rarewords-input' });
+  const nameInput = new FakeElement('input', { role: 'textbox' });
+  nameWrap.append(nameInput);
+  addFieldRow('客户姓名', nameWrap);
+
+  const idInput = addFieldRow('证件号码', new FakeElement('input', { placeholder: '请输入证件号码' }));
+  const phoneInput = addFieldRow('手机号码', new FakeElement('input', { placeholder: '请输入手机号码' }));
+  const qtyInput = addFieldRow('预约数量', new FakeElement('input', { placeholder: '请输入预约数量' }));
+
+  const dateEditor = new FakeElement('div', { className: 'el-date-editor' });
+  const dateInput = new FakeElement('input', { placeholder: '请选择兑换日期' });
+  const datePanel = new FakeElement('div', { className: 'el-date-picker', visible: false });
+  dateInput.addEventListener('focus', () => {
+    datePanel._visible = true;
+  });
+  dateInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      datePanel._visible = false;
+      dateInput.blur();
+    }
+  });
+  dateEditor.append(dateInput);
+  addFieldRow('兑换日期', dateEditor);
+  doc.body.append(datePanel);
+
+  addFieldRow('附加码', new FakeElement('input', { placeholder: '请输入附加码' }));
+  addFieldRow('短信验证码', new FakeElement('input', { placeholder: '请输入短信验证码' }));
+
+  env.loadScripts(bankcommEntry.js);
+  const resp = await env.sendRuntimeMessage({
+    action: 'fillAppointment',
+    bankKey: 'bankcomm',
+    profile: {
+      userName: '王五',
+      idCard: '320602199303031234',
+      phone: '13700137000',
+      district: '崇川区',
+      appointmentQuantity: 10,
+      appointmentDate: '2027-01-06',
+      branches: { bankcomm: '南通分行营业部' }
+    }
+  });
+
+  assert.equal(resp.success, true);
+  assert.equal(resp.bankName, '交通银行');
+  assert.equal(resp.branchStatus, 'selected');
+  assert.equal(resp.dateStatus, 'selected');
+  assert.equal(resp.stepStatus, 'complete');
+  assert.deepEqual(plain(resp.missing), []);
+  assert.equal(provInput.value, '江苏省');
+  assert.equal(cityInput.value, '南通市');
+  assert.equal(distInput.value, '崇川区');
+  assert.equal(branchInput.value, '南通分行营业部');
+  assert.equal(nameInput.value, '王五');
+  assert.equal(idInput.value, '320602199303031234');
+  assert.equal(phoneInput.value, '13700137000');
+  assert.equal(qtyInput.value, '10');
+  assert.equal(dateInput.value, '2027-01-06');
+
+  // 3. 旧多步流程：仅个人信息步骤
+  const legacyEnv = createFakeDom({
+    url: 'https://apply.95559.com.cn/personbank/commemorativeOrderCoins/index.html#/order'
+  });
+  const { FakeElement: LF, doc: lDoc } = legacyEnv;
+  const lName = new LF('input', { placeholder: '请输入客户姓名' });
+  const lId = new LF('input', { placeholder: '请输入证件号码' });
+  const lPhone = new LF('input', { placeholder: '请输入手机号码' });
+  lDoc.body.append(lName, lId, lPhone);
+
+  legacyEnv.loadScripts(bankcommEntry.js);
+  const legacyResp = await legacyEnv.sendRuntimeMessage({
+    action: 'fillAppointment',
+    bankKey: 'bankcomm',
+    profile: {
+      userName: '周七',
+      idCard: '320602199505051234',
+      phone: '13500135000',
+      appointmentQuantity: 10,
+      branches: { bankcomm: '南通分行营业部' }
+    }
+  });
+  assert.equal(legacyResp.success, true);
+  assert.equal(legacyResp.branchStatus, 'step-complete');
+  assert.deepEqual(plain(legacyResp.missing), []);
+  assert.equal(lName.value, '周七');
+  assert.equal(lId.value, '320602199505051234');
+  assert.equal(lPhone.value, '13500135000');
+});
+
+test('华夏银行独立模块：通过通用字段匹配回填并跳过验证码输入框', async () => {
+  const manifest = JSON.parse(readText('manifest.json'));
+  const hxbEntry = manifest.content_scripts.find(e => e.matches.some(m => m.includes('hxb.com.cn')));
+  const env = createFakeDom({ url: 'https://jnb.hxb.com.cn/zjyw/p/index.html?publish_channel_id=006#/' });
+  const { FakeElement, doc } = env;
+
+  const name = new FakeElement('input', { placeholder: '请输入客户姓名' });
+  const idCard = new FakeElement('input', { placeholder: '请输入身份证号码' });
+  const phone = new FakeElement('input', { placeholder: '请输入手机号码' });
+  const captcha = new FakeElement('input', { placeholder: '请输入图形验证码' });
+  const branch = new FakeElement('select', { 'aria-label': '预约网点' });
+  branch.append(
+    new FakeElement('option', { value: '', textContent: '请选择' }),
+    new FakeElement('option', { value: 'hxb1', textContent: '南通分行营业部' })
+  );
+  const qty = new FakeElement('input', { placeholder: '请输入预约数量' });
+  const date = new FakeElement('input', { type: 'date', placeholder: '兑换日期' });
+  doc.body.append(name, idCard, phone, captcha, branch, qty, date);
+
+  env.loadScripts(hxbEntry.js);
+  const resp = await env.sendRuntimeMessage({
+    action: 'fillAppointment',
+    bankKey: 'hxb',
+    profile: {
+      userName: '赵六',
+      idCard: '320602199404041234',
+      phone: '13600136000',
+      district: '崇川区',
+      appointmentQuantity: 10,
+      appointmentDate: '2027-01-07',
+      branches: { hxb: '南通分行营业部' }
+    }
+  });
+
+  assert.equal(resp.success, true);
+  assert.equal(resp.bankName, '华夏银行');
+  assert.equal(resp.branchStatus, 'selected');
+  assert.equal(resp.dateStatus, 'selected');
+  assert.deepEqual(plain(resp.missing), []);
+  assert.equal(captcha.value, '');
+  assert.equal(branch.value, 'hxb1');
+  assert.equal(date.value, '2027-01-07');
+});
+
+test('popup.js 与 edit.js 动态读取银行注册中心渲染入口链接与网点选择器', async () => {
+  // Popup
+  const popupEnv = createFakeDom({ url: 'https://apply.95559.com.cn/personbank/commemorativeOrderCoins/index.html#/order' });
+  const { FakeElement: PF, doc: pDoc } = popupEnv;
+  const ids = [
+    'addProfile', 'editProfile', 'deleteProfile', 'profileSelect',
+    'profileSummary', 'activeBank', 'fillButton', 'status',
+    'bankLinks', 'importData', 'exportData', 'importFile'
+  ];
+  for (const id of ids) pDoc.body.append(new PF('div', { id }));
+
+  popupEnv.loadScripts(extractHtmlScripts('popup.html'));
+  pDoc.dispatchEvent(new popupEnv.win.Event('DOMContentLoaded'));
+  await new Promise(resolve => setTimeout(resolve, 20));
+
+  const links = pDoc.getElementById('bankLinks').querySelectorAll('a');
+  assert.equal(links.length, 5);
+  assert.deepEqual(links.map(a => a.textContent), ['工商银行', '工行额度查询', '交通银行', '邮储银行', '华夏银行']);
+  assert.equal(pDoc.getElementById('activeBank').textContent, '交通银行');
+
+  // Edit
+  const editEnv = createFakeDom({ url: 'chrome-extension://test/edit.html?mode=add' });
+  const { FakeElement: EF, doc: eDoc } = editEnv;
+  const editIds = [
+    'profileForm', 'dialogTitle', 'userName', 'idCard', 'phone', 'district',
+    'appointmentQuantity', 'appointmentDate', 'branchFields',
+    'formError', 'cancelEdit', 'closeEditor'
+  ];
+  for (const id of editIds) eDoc.body.append(new EF('div', { id }));
+
+  editEnv.loadScripts(extractHtmlScripts('edit.html'));
+  eDoc.dispatchEvent(new editEnv.win.Event('DOMContentLoaded'));
+  await new Promise(resolve => setTimeout(resolve, 20));
+
+  const selects = eDoc.getElementById('branchFields').querySelectorAll('select');
+  assert.deepEqual(selects.map(s => s.id), ['branch-icbc', 'branch-bankcomm', 'branch-psbc', 'branch-hxb']);
+});

@@ -20,14 +20,60 @@
   "content_scripts": [
     {
       "matches": [
-        "https://apply.95559.com.cn/*",
         "https://jnb.icbc.com.cn/*",
-        "https://static.jnb.icbc.com.cn/*",
-        "https://pbank.psbc.com/*",
+        "https://static.jnb.icbc.com.cn/*"
+      ],
+      "js": [
+        "shared/bank-registry.js",
+        "shared/dom-utils.js",
+        "shared/generic-form.js",
+        "banks/icbc/config.js",
+        "banks/icbc/form.js",
+        "content.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://apply.95559.com.cn/*"
+      ],
+      "js": [
+        "shared/bank-registry.js",
+        "shared/dom-utils.js",
+        "shared/generic-form.js",
+        "banks/bankcomm/config.js",
+        "banks/bankcomm/form.js",
+        "content.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://pbank.psbc.com/*"
+      ],
+      "js": [
+        "shared/bank-registry.js",
+        "shared/dom-utils.js",
+        "shared/generic-form.js",
+        "banks/psbc/config.js",
+        "banks/psbc/form.js",
+        "content.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
         "https://jnb.hxb.com.cn/*",
         "https://mcm.hxb.com.cn/*"
       ],
-      "js": ["branch-catalog.js", "bankcomm-form.js", "content.js"],
+      "js": [
+        "shared/bank-registry.js",
+        "shared/dom-utils.js",
+        "shared/generic-form.js",
+        "banks/hxb/config.js",
+        "banks/hxb/form.js",
+        "content.js"
+      ],
       "run_at": "document_start"
     }
   ]

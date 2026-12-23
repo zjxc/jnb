@@ -37,13 +37,7 @@
       <div class="section-heading">
         <h2 id="banksTitle">南通预约入口</h2>
       </div>
-      <div class="bank-links">
-        <a href="https://static.jnb.icbc.com.cn/ICBC/ICBCCOIN/roccentryPC.html" target="_blank" rel="noopener noreferrer">工商银行</a>
-        <a href="https://jnb.icbc.com.cn/ICBCCOINWEBPC/#/amountQuery" target="_blank" rel="noopener noreferrer">工行额度查询</a>
-        <a href="https://apply.95559.com.cn/personbank/commemorativeOrderCoins/index.html#/order" target="_blank" rel="noopener noreferrer">交通银行</a>
-        <a href="https://pbank.psbc.com/perbank/commemorativeCoinMake.gate" target="_blank" rel="noopener noreferrer">邮储银行</a>
-        <a href="https://jnb.hxb.com.cn/zjyw/p/index.html?publish_channel_id=006#/" target="_blank" rel="noopener noreferrer">华夏银行</a>
-      </div>
+      <div id="bankLinks" class="bank-links"></div>
     </section>
 
     <footer class="app-footer">
@@ -52,6 +46,12 @@
       <input id="importFile" type="file" accept=".json,application/json" hidden>
     </footer>
   </main>
+  <script src="shared/bank-registry.js"></script>
+  <script src="banks/icbc/config.js"></script>
+  <script src="banks/bankcomm/config.js"></script>
+  <script src="banks/psbc/config.js"></script>
+  <script src="banks/hxb/config.js"></script>
+  <script src="shared/storage.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>
