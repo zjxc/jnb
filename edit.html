@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>预约资料</title>
+  <link rel="stylesheet" href="edit.css">
+</head>
+<body>
+  <main class="editor">
+    <header class="editor-header">
+      <div>
+        <h1 id="dialogTitle">添加预约资料</h1>
+        <p>资料保存在此浏览器的扩展存储中</p>
+      </div>
+      <button id="closeEditor" class="close-button" type="button" aria-label="关闭">×</button>
+    </header>
+
+    <form id="profileForm" novalidate>
+      <label class="input-group">
+        <span>姓名</span>
+        <input id="userName" type="text" autocomplete="off" maxlength="30" required>
+      </label>
+
+      <label class="input-group">
+        <span>第二代居民身份证号</span>
+        <input id="idCard" type="text" inputmode="text" autocomplete="off" maxlength="18" required>
+      </label>
+
+      <label class="input-group">
+        <span>手机号</span>
+        <input id="phone" type="tel" inputmode="numeric" autocomplete="off" maxlength="11" required>
+      </label>
+
+      <div class="location-note">默认地区为江苏省 · 南通市</div>
+
+      <label class="input-group">
+        <span>区县（预约页要求时填写）</span>
+        <input id="district" type="text" autocomplete="off" placeholder="如崇川区、海门区">
+      </label>
+
+      <label class="input-group">
+        <span>预约数量（1–10 枚）</span>
+        <input id="appointmentQuantity" type="number" min="1" max="10" step="1" value="10" required>
+      </label>
+
+      <label class="input-group">
+        <span>兑换日期偏好（页面要求时填写）</span>
+        <input id="appointmentDate" type="date" min="2027-01-05" max="2027-01-11">
+      </label>
+
+      <fieldset class="branch-group">
+        <legend>常用网点名称</legend>
+        <p>网点目录已预置，可直接选择具体网点。若 2027 年预约公告调整了名称，可选“列表外网点”后手动填写。</p>
+
+        <label class="input-group">
+          <span>工商银行</span>
+          <select id="branchIcbc"></select>
+          <input id="branchIcbcCustom" class="custom-branch" type="text" autocomplete="off" placeholder="填写预约页面显示的网点名称" hidden>
+        </label>
+
+        <label class="input-group">
+          <span>交通银行</span>
+          <select id="branchBankcomm"></select>
+          <input id="branchBankcommCustom" class="custom-branch" type="text" autocomplete="off" placeholder="填写预约页面显示的网点名称" hidden>
+        </label>
+
+        <label class="input-group">
+          <span>邮储银行</span>
+          <select id="branchPsbc"></select>
+          <input id="branchPsbcCustom" class="custom-branch" type="text" autocomplete="off" placeholder="填写预约页面显示的网点名称" hidden>
+        </label>
+
+        <label class="input-group">
+          <span>华夏银行</span>
+          <select id="branchHxb"></select>
+          <input id="branchHxbCustom" class="custom-branch" type="text" autocomplete="off" placeholder="填写预约页面显示的网点名称" hidden>
+        </label>
+      </fieldset>
+
+      <p id="formError" class="form-error" role="alert"></p>
+      <div class="button-row">
+        <button id="saveInfo" class="save-button" type="submit">保存资料</button>
+        <button id="cancelEdit" class="cancel-button" type="button">取消</button>
+      </div>
+    </form>
+  </main>
+  <script src="branch-catalog.js"></script>
+  <script src="edit.js"></script>
+</body>
+</html>

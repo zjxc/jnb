@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "纪念币预约助手 2027",
+  "version": "1.4.8",
+  "description": "为江苏南通纪念币预约页面快速填写个人信息和网点偏好",
+  "permissions": ["storage", "activeTab", "windows"],
+  "host_permissions": [
+    "https://apply.95559.com.cn/*",
+    "https://jnb.icbc.com.cn/*",
+    "https://static.jnb.icbc.com.cn/*",
+    "https://pbank.psbc.com/*",
+    "https://jnb.hxb.com.cn/*",
+    "https://mcm.hxb.com.cn/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "纪念币预约助手 2027",
+    "default_icon": "icon.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://apply.95559.com.cn/*",
+        "https://jnb.icbc.com.cn/*",
+        "https://static.jnb.icbc.com.cn/*",
+        "https://pbank.psbc.com/*",
+        "https://jnb.hxb.com.cn/*",
+        "https://mcm.hxb.com.cn/*"
+      ],
+      "js": ["branch-catalog.js", "bankcomm-form.js", "content.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

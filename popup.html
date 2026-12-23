@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>纪念币预约助手 2027</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="app-shell">
+    <header class="app-header">
+      <div>
+        <h1>纪念币预约助手</h1>
+        <p>江苏省 · 南通市</p>
+      </div>
+      <button id="addProfile" class="icon-button" type="button" aria-label="添加资料" title="添加资料">+</button>
+    </header>
+
+    <section class="section profile-section" aria-labelledby="profileTitle">
+      <div class="section-heading">
+        <h2 id="profileTitle">预约资料</h2>
+        <span id="activeBank" class="bank-badge">检测页面中</span>
+      </div>
+      <label class="field-label" for="profileSelect">选择预约人</label>
+      <select id="profileSelect"></select>
+      <div id="profileSummary" class="profile-summary"></div>
+      <div class="profile-actions">
+        <button id="editProfile" class="quiet-button" type="button">编辑资料</button>
+        <button id="deleteProfile" class="quiet-button danger-button" type="button">删除</button>
+      </div>
+      <button id="fillButton" class="primary-button" type="button">一键填写当前页面</button>
+      <p id="status" class="status-message" role="status" aria-live="polite"></p>
+      <p class="manual-note">验证码、短信验证、服务须知确认和最终提交由你在银行页面完成。</p>
+    </section>
+
+    <section class="section bank-section" aria-labelledby="banksTitle">
+      <div class="section-heading">
+        <h2 id="banksTitle">南通预约入口</h2>
+      </div>
+      <div class="bank-links">
+        <a href="https://static.jnb.icbc.com.cn/ICBC/ICBCCOIN/roccentryPC.html" target="_blank" rel="noopener noreferrer">工商银行</a>
+        <a href="https://jnb.icbc.com.cn/ICBCCOINWEBPC/#/amountQuery" target="_blank" rel="noopener noreferrer">工行额度查询</a>
+        <a href="https://apply.95559.com.cn/personbank/commemorativeOrderCoins/index.html#/order" target="_blank" rel="noopener noreferrer">交通银行</a>
+        <a href="https://pbank.psbc.com/perbank/commemorativeCoinMake.gate" target="_blank" rel="noopener noreferrer">邮储银行</a>
+        <a href="https://jnb.hxb.com.cn/zjyw/p/index.html?publish_channel_id=006#/" target="_blank" rel="noopener noreferrer">华夏银行</a>
+      </div>
+    </section>
+
+    <footer class="app-footer">
+      <button id="importData" class="footer-button" type="button">导入旧资料</button>
+      <button id="exportData" class="footer-button" type="button">导出备份</button>
+      <input id="importFile" type="file" accept=".json,application/json" hidden>
+    </footer>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

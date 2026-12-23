@@ -1,0 +1,172 @@
+:root {
+  color-scheme: light;
+  font-family: "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+  color: #1d2939;
+  background: #f3f6fa;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  width: 440px;
+  min-height: 100vh;
+  margin: 0;
+  background: #f3f6fa;
+}
+
+.editor {
+  padding: 18px;
+}
+
+.editor-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin: -18px -18px 16px;
+  padding: 18px;
+  color: #fff;
+  background: #174ea6;
+}
+
+.editor-header h1,
+.editor-header p {
+  margin: 0;
+}
+
+.editor-header h1 {
+  font-size: 17px;
+}
+
+.editor-header p {
+  margin-top: 5px;
+  color: #d8e6ff;
+  font-size: 12px;
+}
+
+.close-button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  color: #fff;
+  background: transparent;
+  font-size: 25px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.input-group {
+  display: block;
+  margin-bottom: 12px;
+}
+
+.input-group span {
+  display: block;
+  margin-bottom: 5px;
+  color: #475467;
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.input-group input,
+.input-group select {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid #d0d5dd;
+  border-radius: 7px;
+  color: #1d2939;
+  background: #fff;
+  font: inherit;
+  font-size: 13px;
+}
+
+.input-group select {
+  padding-right: 30px;
+}
+
+.custom-branch {
+  margin-top: 7px;
+}
+
+.input-group input:focus,
+.input-group select:focus {
+  border-color: #1769d2;
+  outline: 2px solid rgba(23, 105, 210, 0.12);
+}
+
+.location-note {
+  margin: 3px 0 12px;
+  padding: 9px 10px;
+  border-radius: 7px;
+  color: #344054;
+  background: #eaf1fb;
+  font-size: 12px;
+}
+
+.branch-group {
+  margin: 2px 0 13px;
+  padding: 12px 12px 1px;
+  border: 1px solid #e4e9f0;
+  border-radius: 9px;
+  background: #fff;
+}
+
+.branch-group legend {
+  padding: 0 5px;
+  color: #344054;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.branch-group > p {
+  margin: 0 0 12px;
+  color: #667085;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.form-error {
+  min-height: 18px;
+  margin: 0 0 8px;
+  color: #b42318;
+  font-size: 12px;
+}
+
+.form-error.success-message {
+  color: #067647;
+}
+
+.button-row {
+  display: flex;
+  gap: 9px;
+  position: sticky;
+  bottom: 0;
+  padding: 10px 0 2px;
+  background: #f3f6fa;
+}
+
+.button-row button {
+  min-height: 40px;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.save-button {
+  flex: 1;
+  color: #fff;
+  background: #1769d2;
+  font-weight: 600;
+}
+
+.cancel-button {
+  width: 90px;
+  border: 1px solid #d0d5dd !important;
+  color: #344054;
+  background: #fff;
+}
