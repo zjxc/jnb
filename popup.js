@@ -18,6 +18,8 @@
 
   let profiles = [];
   let currentBankKey = '';
+  let currentWindowId = null;
+  let isFilling = false;
 
   document.addEventListener('DOMContentLoaded', initialize);
 
@@ -25,6 +27,7 @@
     // 清理 1.4.3 保存的额度页响应，只删除该版本的旧键。
     chrome.storage.local.remove('jnb27BankcommApiCache');
     renderBankLinks();
+    currentWindowId = await queryCurrentWindowId();
     await loadProfiles();
     await detectCurrentBank();
 
@@ -43,8 +46,32 @@
     elements.importData.addEventListener('click', () => elements.importFile.click());
     elements.importFile.addEventListener('change', importProfiles);
 
+    chrome.tabs?.onActivated?.addListener(activeInfo => {
+      if (currentWindowId !== null && activeInfo?.windowId != null && activeInfo.windowId !== currentWindowId) {
+        return;
+      }
+      detectCurrentBank(true);
+    });
+
+    chrome.tabs?.onUpdated?.addListener((tabId, changeInfo, tab) => {
+      if (currentWindowId !== null && tab?.windowId != null && tab.windowId !== currentWindowId) {
+        return;
+      }
+      if (!tab?.active) return;
+      if (changeInfo?.url || changeInfo?.status === 'loading' || changeInfo?.status === 'complete') {
+        detectCurrentBank();
+      }
+    });
+
+    chrome.windows?.onFocusChanged?.addListener(windowId => {
+      if (currentWindowId !== null && windowId === currentWindowId) {
+        detectCurrentBank();
+      }
+    });
+
     chrome.storage.onChanged.addListener((changes, areaName) => {
-      if (areaName === 'local' && changes.profiles) {
+      if (areaName !== 'local') return;
+      if (changes.profiles || changes.selectedProfileId) {
         loadProfiles();
       }
     });
@@ -106,7 +133,7 @@
 
     const selectionExists = profiles.some(profile => profile.id === selectedId);
     elements.profileSelect.value = selectionExists ? selectedId : profiles[0].id;
-    elements.fillButton.disabled = !currentBankKey;
+    elements.fillButton.disabled = isFilling || !currentBankKey;
     elements.editProfile.disabled = false;
     elements.deleteProfile.disabled = false;
     elements.profileSummary.className = 'profile-summary';
@@ -138,21 +165,28 @@
     elements.profileSummary.textContent = details.join(' · ');
   }
 
-  async function detectCurrentBank() {
+  async function detectCurrentBank(clearStatusOnSwitch = false) {
     const tab = await queryActiveTab();
     const hostname = safeHostname(tab && tab.url);
     const bank = JNB.detectBankByHost(hostname);
-    currentBankKey = bank ? bank.key : '';
+    const nextBankKey = bank ? bank.key : '';
+    const bankChanged = nextBankKey !== currentBankKey;
+    currentBankKey = nextBankKey;
 
     if (bank) {
       elements.activeBank.textContent = bank.label;
+      elements.activeBank.hidden = false;
       elements.activeBank.classList.add('bank-ready');
     } else {
-      elements.activeBank.textContent = '请打开四家预约页面';
+      elements.activeBank.textContent = '';
+      elements.activeBank.hidden = true;
       elements.activeBank.classList.remove('bank-ready');
     }
 
-    elements.fillButton.disabled = !currentBankKey || profiles.length === 0;
+    elements.fillButton.disabled = isFilling || !currentBankKey || profiles.length === 0;
+    if ((clearStatusOnSwitch || bankChanged) && !isFilling) {
+      setStatus('');
+    }
     renderProfile();
   }
 
@@ -173,13 +207,15 @@
     const profile = getSelectedProfile();
     if (!profile || !currentBankKey) return;
 
+    isFilling = true;
     elements.fillButton.disabled = true;
     setStatus('正在填写预约资料…');
     const tab = await queryActiveTab();
 
     if (!tab || !tab.id) {
+      isFilling = false;
       setStatus('无法获取当前页面，请重新打开预约页。', 'error');
-      elements.fillButton.disabled = false;
+      elements.fillButton.disabled = !currentBankKey || profiles.length === 0;
       return;
     }
 
@@ -188,7 +224,8 @@
       bankKey: currentBankKey,
       profile
     }, response => {
-      elements.fillButton.disabled = false;
+      isFilling = false;
+      elements.fillButton.disabled = !currentBankKey || profiles.length === 0;
 
       if (chrome.runtime.lastError) {
         setStatus('页面脚本尚未连接，请刷新银行预约页面后重试。', 'error');
@@ -315,6 +352,13 @@
   function queryActiveTab() {
     return new Promise(resolve => {
       chrome.tabs.query({ active: true, currentWindow: true }, tabs => resolve(tabs[0] || null));
+    });
+  }
+
+  function queryCurrentWindowId() {
+    if (!chrome.windows?.getCurrent) return Promise.resolve(null);
+    return new Promise(resolve => {
+      chrome.windows.getCurrent(win => resolve(win?.id ?? null));
     });
   }
 })(globalThis.JNB = globalThis.JNB || {});

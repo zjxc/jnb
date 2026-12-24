@@ -63,6 +63,13 @@ function createFakeDom({ url = 'https://example.com/', windowFocused = true } = 
       for (const name of names) this._set.delete(name);
       this._sync();
     }
+    toggle(name, force) {
+      const shouldAdd = typeof force === 'boolean' ? force : !this._set.has(name);
+      if (shouldAdd) this._set.add(name);
+      else this._set.delete(name);
+      this._sync();
+      return shouldAdd;
+    }
     contains(name) {
       return this._set.has(name);
     }
@@ -390,11 +397,15 @@ function createFakeDom({ url = 'https://example.com/', windowFocused = true } = 
     }
   }
 
+  let panelFocused = windowFocused;
   const doc = {
     documentElement: new FakeElement('html'),
     body: new FakeElement('body'),
     activeElement: null,
     _listeners: new Map(),
+    hasFocus() {
+      return panelFocused;
+    },
     createElement(tag) {
       return new FakeElement(tag);
     },
@@ -421,6 +432,16 @@ function createFakeDom({ url = 'https://example.com/', windowFocused = true } = 
   const messageListeners = [];
   const storageData = {};
   const storageListeners = [];
+  const installedListeners = [];
+  const startupListeners = [];
+  const actionClickedListeners = [];
+  const tabActivatedListeners = [];
+  const tabUpdatedListeners = [];
+  const windowFocusListeners = [];
+  const windowRemovedListeners = [];
+  const sidePanelCalls = { setPanelBehavior: [], open: [] };
+  let activeTab = { id: 1, url, windowId: 100, active: true };
+  let closeCount = 0;
 
   const chrome = {
     runtime: {
@@ -428,10 +449,37 @@ function createFakeDom({ url = 'https://example.com/', windowFocused = true } = 
       getURL(p) {
         return `chrome-extension://test/${p}`;
       },
+      onInstalled: {
+        addListener(fn) {
+          installedListeners.push(fn);
+        }
+      },
+      onStartup: {
+        addListener(fn) {
+          startupListeners.push(fn);
+        }
+      },
       onMessage: {
         addListener(fn) {
           messageListeners.push(fn);
         }
+      }
+    },
+    action: {
+      onClicked: {
+        addListener(fn) {
+          actionClickedListeners.push(fn);
+        }
+      }
+    },
+    sidePanel: {
+      setPanelBehavior(behavior) {
+        sidePanelCalls.setPanelBehavior.push(behavior);
+        return Promise.resolve();
+      },
+      open(options) {
+        sidePanelCalls.open.push(options);
+        return Promise.resolve();
       }
     },
     storage: {
@@ -464,17 +512,43 @@ function createFakeDom({ url = 'https://example.com/', windowFocused = true } = 
     },
     tabs: {
       query(queryInfo, cb) {
-        cb([{ id: 1, url }]);
+        cb([{ ...activeTab }]);
       },
       sendMessage(tabId, msg, cb) {
         cb({ success: true, filled: [], missing: [], reminder: '' });
+      },
+      onActivated: {
+        addListener(fn) {
+          tabActivatedListeners.push(fn);
+        }
+      },
+      onUpdated: {
+        addListener(fn) {
+          tabUpdatedListeners.push(fn);
+        }
       }
     },
     windows: {
-      create() {}
+      getCurrent(cb) {
+        cb({ id: 100 });
+      },
+      create(opts, cb) {
+        if (cb) cb({ id: 200 });
+      },
+      onFocusChanged: {
+        addListener(fn) {
+          windowFocusListeners.push(fn);
+        }
+      },
+      onRemoved: {
+        addListener(fn) {
+          windowRemovedListeners.push(fn);
+        }
+      }
     }
   };
 
+  const winListeners = new Map();
   const win = {
     location: {
       href: parsedUrl.href,
@@ -495,6 +569,18 @@ function createFakeDom({ url = 'https://example.com/', windowFocused = true } = 
     URLSearchParams,
     Blob,
     console,
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      winListeners.get(type)?.delete(fn);
+    },
+    dispatchEvent(event) {
+      if (event.type === 'blur') panelFocused = false;
+      if (event.type === 'focus') panelFocused = true;
+      for (const fn of winListeners.get(event.type) || []) fn(event);
+    },
     setTimeout(fn, delay, ...args) {
       const timer = setTimeout(fn, delay, ...args);
       if (delay >= 5000 && typeof timer.unref === 'function') timer.unref();
@@ -503,7 +589,9 @@ function createFakeDom({ url = 'https://example.com/', windowFocused = true } = 
     clearTimeout,
     queueMicrotask,
     confirm: () => true,
-    close: () => {},
+    close: () => {
+      closeCount += 1;
+    },
     getComputedStyle(el) {
       return { visibility: el.style.visibility || 'visible' };
     }
@@ -549,7 +637,20 @@ function createFakeDom({ url = 'https://example.com/', windowFocused = true } = 
     FakeElement,
     loadScripts,
     sendRuntimeMessage,
-    messageListeners
+    messageListeners,
+    sidePanelCalls,
+    installedListeners,
+    startupListeners,
+    actionClickedListeners,
+    tabActivatedListeners,
+    tabUpdatedListeners,
+    windowRemovedListeners,
+    setActiveTab(next) {
+      activeTab = { ...activeTab, ...next };
+    },
+    getCloseCount() {
+      return closeCount;
+    }
   };
 }
 
@@ -557,6 +658,11 @@ test('manifest.json 结构、脚本路径、域名权限与银行配置完全一
   const manifest = JSON.parse(readText('manifest.json'));
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.content_scripts.length, 4);
+  assert.ok(manifest.permissions.includes('sidePanel'), 'permissions 缺少 sidePanel');
+  assert.equal(manifest.action.default_popup, undefined, '应使用侧边栏展开而非默认弹窗');
+  assert.equal(manifest.side_panel?.default_path, 'popup.html');
+  assert.equal(manifest.background?.service_worker, 'background.js');
+  assert.ok(fs.existsSync(path.join(ROOT, manifest.background.service_worker)), '缺少 background.js');
 
   const popupScripts = extractHtmlScripts('popup.html');
   const editScripts = extractHtmlScripts('edit.html');
@@ -1155,7 +1261,14 @@ test('华夏银行独立模块：通过通用字段匹配回填并跳过验证�
 });
 
 test('popup.js 与 edit.js 动态读取银行注册中心渲染入口链接与网点选择器', async () => {
-  // Popup
+  const popupHtml = readText('popup.html');
+  assert.ok(!popupHtml.includes('app-header'), 'popup.html 不应再包含上方标题栏');
+  assert.ok(!popupHtml.includes('pinPanel'), 'popup.html 不应再包含固定按钮');
+  assert.ok(!popupHtml.includes('请打开四家预约页面'), 'popup.html 不应包含提示语');
+  assert.ok(!readText('popup.js').includes('请打开四家预约页面'), 'popup.js 不应包含提示语');
+  assert.match(popupHtml, /<section class="section profile-section"[\s\S]*?<div class="section-heading">[\s\S]*?id="addProfile"[\s\S]*?<\/div>/);
+
+  // Popup / Side Panel
   const popupEnv = createFakeDom({ url: 'https://apply.95559.com.cn/personbank/commemorativeOrderCoins/index.html#/order' });
   const { FakeElement: PF, doc: pDoc } = popupEnv;
   const ids = [
@@ -1170,9 +1283,10 @@ test('popup.js 与 edit.js 动态读取银行注册中心渲染入口链接与�
   await new Promise(resolve => setTimeout(resolve, 20));
 
   const links = pDoc.getElementById('bankLinks').querySelectorAll('a');
-  assert.equal(links.length, 5);
-  assert.deepEqual(links.map(a => a.textContent), ['工商银行', '工行额度查询', '交通银行', '邮储银行', '华夏银行']);
+  assert.equal(links.length, 4);
+  assert.deepEqual(links.map(a => a.textContent), ['工商银行', '交通银行', '邮储银行', '华夏银行']);
   assert.equal(pDoc.getElementById('activeBank').textContent, '交通银行');
+  assert.equal(pDoc.getElementById('activeBank').hidden, false);
 
   // Edit
   const editEnv = createFakeDom({ url: 'chrome-extension://test/edit.html?mode=add' });
@@ -1190,4 +1304,177 @@ test('popup.js 与 edit.js 动态读取银行注册中心渲染入口链接与�
 
   const selects = eDoc.getElementById('branchFields').querySelectorAll('select');
   assert.deepEqual(selects.map(s => s.id), ['branch-icbc', 'branch-bankcomm', 'branch-psbc', 'branch-hxb']);
+});
+
+test('background.js 与侧边栏：右侧展开、切换标签实时识别银行、非银行页隐藏提示文字', async () => {
+  // 1. background.js 配置点击插件图标直接从右侧展开侧边栏
+  const bgEnv = createFakeDom();
+  bgEnv.loadScripts(['background.js']);
+  assert.ok(bgEnv.sidePanelCalls.setPanelBehavior.some(b => b.openPanelOnActionClick === true));
+  assert.equal(bgEnv.installedListeners.length, 1);
+  assert.equal(bgEnv.startupListeners.length, 1);
+  bgEnv.actionClickedListeners[0]({ windowId: 77 });
+  assert.deepEqual(plain(bgEnv.sidePanelCalls.open), [{ windowId: 77 }]);
+
+  // 2. Side Panel 切换标签页时实时识别银行并在非银行页隐藏银行徽标
+  const panelEnv = createFakeDom({ url: 'https://apply.95559.com.cn/personbank/commemorativeOrderCoins/index.html#/order' });
+  const { FakeElement: PF, doc: pDoc } = panelEnv;
+  panelEnv.storageData.profiles = [{
+    id: 'p1',
+    userName: '张三',
+    idCard: '320602199001011234',
+    phone: '13800138000',
+    appointmentQuantity: 10,
+    branches: { bankcomm: '南通分行营业部', icbc: '南通崇川支行营业室' }
+  }];
+  const ids = [
+    'addProfile', 'editProfile', 'deleteProfile', 'profileSelect',
+    'profileSummary', 'activeBank', 'fillButton', 'status',
+    'bankLinks', 'importData', 'exportData', 'importFile'
+  ];
+  for (const id of ids) pDoc.body.append(new PF('div', { id }));
+
+  panelEnv.loadScripts(extractHtmlScripts('popup.html'));
+  pDoc.dispatchEvent(new panelEnv.win.Event('DOMContentLoaded'));
+  await new Promise(resolve => setTimeout(resolve, 20));
+
+  const activeBank = pDoc.getElementById('activeBank');
+  const fillButton = pDoc.getElementById('fillButton');
+  assert.equal(activeBank.textContent, '交通银行');
+  assert.equal(activeBank.hidden, false);
+  assert.equal(fillButton.disabled, false);
+
+  // 切换标签页到工商银行：实时更新识别结果
+  panelEnv.setActiveTab({ id: 2, url: 'https://jnb.icbc.com.cn/ICBCCOINWEBPC/#/amountQuery', windowId: 100 });
+  for (const fn of panelEnv.tabActivatedListeners) fn({ tabId: 2, windowId: 100 });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(activeBank.textContent, '工商银行');
+  assert.equal(activeBank.hidden, false);
+  assert.equal(fillButton.disabled, false);
+
+  // 切换到非银行页面：隐藏徽标且不显示提示文字，禁用一键填写
+  panelEnv.setActiveTab({ id: 3, url: 'https://example.com/', windowId: 100 });
+  for (const fn of panelEnv.tabActivatedListeners) fn({ tabId: 3, windowId: 100 });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(activeBank.textContent, '');
+  assert.equal(activeBank.hidden, true);
+  assert.equal(fillButton.disabled, true);
+  assert.equal(panelEnv.getCloseCount(), 0);
+});
+
+test('edit.js 校验不通过时在输入框内靠右展示红色提示且仍允许保存', async () => {
+  const editHtml = readText('edit.html');
+  assert.ok(editHtml.includes('id="idCardHint" class="input-hint"'));
+  assert.ok(editHtml.includes('id="phoneHint" class="input-hint"'));
+
+  function buildEditDom(url, initialProfiles = []) {
+    const env = createFakeDom({ url });
+    const { FakeElement: EF, doc } = env;
+    env.storageData.profiles = initialProfiles;
+
+    const form = new EF('form', { id: 'profileForm' });
+    const title = new EF('h1', { id: 'dialogTitle' });
+    const branchFields = new EF('div', { id: 'branchFields' });
+    const formError = new EF('p', { id: 'formError' });
+    const cancelEdit = new EF('button', { id: 'cancelEdit' });
+    const closeEditor = new EF('button', { id: 'closeEditor' });
+
+    function addField(id, hintId, value = '') {
+      const wrap = new EF('div', { className: 'input-wrap' });
+      const input = new EF('input', { id, value });
+      const hint = new EF('span', { id: hintId, className: 'input-hint', hidden: true });
+      wrap.append(input, hint);
+      form.append(wrap);
+      return { wrap, input, hint };
+    }
+
+    const userName = addField('userName', 'userNameHint');
+    const idCard = addField('idCard', 'idCardHint');
+    const phone = addField('phone', 'phoneHint');
+    const district = new EF('input', { id: 'district' });
+    const appointmentQuantity = addField('appointmentQuantity', 'appointmentQuantityHint', '10');
+    const appointmentDate = addField('appointmentDate', 'appointmentDateHint');
+
+    form.append(district, branchFields, formError);
+    doc.body.append(title, closeEditor, form, cancelEdit);
+
+    env.loadScripts(extractHtmlScripts('edit.html'));
+    doc.dispatchEvent(new env.win.Event('DOMContentLoaded'));
+    return {
+      env,
+      form,
+      fields: { userName, idCard, phone, district, appointmentQuantity, appointmentDate }
+    };
+  }
+
+  // 1. 新增模式：输入错误格式立即在输入框内部提示红字，且点击保存仍成功写入并关闭窗口
+  const existingValidId = '11010519491231002X';
+  const addCtx = buildEditDom('chrome-extension://test/edit.html?mode=add', [
+    { id: 'existing-1', userName: '已有用户', idCard: existingValidId, phone: '13800138000', appointmentQuantity: 10, branches: {} }
+  ]);
+  await new Promise(resolve => setTimeout(resolve, 20));
+
+  const { env: addEnv, form: addForm, fields } = addCtx;
+  fields.userName.input.dispatchEvent(new addEnv.win.Event('blur'));
+  assert.equal(fields.userName.hint.textContent, '未填写');
+  assert.equal(fields.userName.hint.hidden, false);
+  assert.equal(fields.userName.wrap.classList.contains('has-hint'), true);
+
+  fields.idCard.input.value = '123456';
+  fields.idCard.input.dispatchEvent(new addEnv.win.Event('input'));
+  assert.equal(fields.idCard.hint.textContent, '格式不正确');
+  assert.equal(fields.idCard.hint.hidden, false);
+  assert.equal(fields.idCard.wrap.classList.contains('has-hint'), true);
+
+  // 输入与已有资料重复的有效身份证号 -> 提示身份证重复
+  fields.idCard.input.value = existingValidId;
+  fields.idCard.input.dispatchEvent(new addEnv.win.Event('input'));
+  assert.equal(fields.idCard.hint.textContent, '身份证重复');
+  assert.equal(fields.idCard.hint.hidden, false);
+
+  // 改回非法格式测试不阻塞保存
+  fields.idCard.input.value = '3206021990';
+  fields.idCard.input.dispatchEvent(new addEnv.win.Event('input'));
+  assert.equal(fields.idCard.hint.textContent, '格式不正确');
+
+  fields.phone.input.value = '12345';
+  fields.phone.input.dispatchEvent(new addEnv.win.Event('input'));
+  assert.equal(fields.phone.hint.textContent, '格式不正确');
+  assert.equal(fields.phone.hint.hidden, false);
+
+  fields.appointmentQuantity.input.value = '20';
+  fields.appointmentQuantity.input.dispatchEvent(new addEnv.win.Event('input'));
+  assert.equal(fields.appointmentQuantity.hint.textContent, '需填 1-10');
+  assert.equal(fields.appointmentQuantity.hint.hidden, false);
+
+  fields.appointmentDate.input.value = '2027-02-01';
+  fields.appointmentDate.input.dispatchEvent(new addEnv.win.Event('change'));
+  assert.equal(fields.appointmentDate.hint.textContent, '超出日期范围');
+  assert.equal(fields.appointmentDate.hint.hidden, false);
+
+  // 校验未通过也允许保存
+  addForm.dispatchEvent(new addEnv.win.Event('submit', { cancelable: true }));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(addEnv.storageData.profiles.length, 2);
+  const saved = addEnv.storageData.profiles[1];
+  assert.equal(saved.idCard, '3206021990');
+  assert.equal(saved.phone, '12345');
+  assert.equal(saved.appointmentQuantity, 20);
+  assert.equal(saved.appointmentDate, '2027-02-01');
+  assert.equal(addEnv.getCloseCount(), 1);
+
+  // 2. 编辑模式重新打开未通过校验的资料：立即展示各输入框内部红色提示，修正后清除提示
+  const editCtx = buildEditDom(`chrome-extension://test/edit.html?mode=edit&id=${saved.id}`, addEnv.storageData.profiles);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(editCtx.fields.userName.hint.textContent, '未填写');
+  assert.equal(editCtx.fields.idCard.hint.textContent, '格式不正确');
+  assert.equal(editCtx.fields.phone.hint.textContent, '格式不正确');
+  assert.equal(editCtx.fields.appointmentQuantity.hint.textContent, '需填 1-10');
+  assert.equal(editCtx.fields.appointmentDate.hint.textContent, '超出日期范围');
+
+  editCtx.fields.phone.input.value = '13900139000';
+  editCtx.fields.phone.input.dispatchEvent(new editCtx.env.win.Event('input'));
+  assert.equal(editCtx.fields.phone.hint.textContent, '');
+  assert.equal(editCtx.fields.phone.hint.hidden, true);
+  assert.equal(editCtx.fields.phone.wrap.classList.contains('has-hint'), false);
 });

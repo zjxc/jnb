@@ -11,10 +11,6 @@
       {
         label: '工商银行',
         url: 'https://static.jnb.icbc.com.cn/ICBC/ICBCCOIN/roccentryPC.html'
-      },
-      {
-        label: '工行额度查询',
-        url: 'https://jnb.icbc.com.cn/ICBCCOINWEBPC/#/amountQuery'
       }
     ],
     region: {

@@ -19,17 +19,26 @@
     <form id="profileForm" novalidate>
       <label class="input-group">
         <span>姓名</span>
-        <input id="userName" type="text" autocomplete="off" maxlength="30" required>
+        <div class="input-wrap">
+          <input id="userName" type="text" autocomplete="off" maxlength="30" required>
+          <span id="userNameHint" class="input-hint" aria-live="polite" hidden></span>
+        </div>
       </label>
 
       <label class="input-group">
         <span>第二代居民身份证号</span>
-        <input id="idCard" type="text" inputmode="text" autocomplete="off" maxlength="18" required>
+        <div class="input-wrap">
+          <input id="idCard" type="text" inputmode="text" autocomplete="off" maxlength="18" required>
+          <span id="idCardHint" class="input-hint" aria-live="polite" hidden></span>
+        </div>
       </label>
 
       <label class="input-group">
         <span>手机号</span>
-        <input id="phone" type="tel" inputmode="numeric" autocomplete="off" maxlength="11" required>
+        <div class="input-wrap">
+          <input id="phone" type="tel" inputmode="numeric" autocomplete="off" maxlength="11" required>
+          <span id="phoneHint" class="input-hint" aria-live="polite" hidden></span>
+        </div>
       </label>
 
       <div class="location-note">默认地区为江苏省 · 南通市</div>
@@ -41,12 +50,18 @@
 
       <label class="input-group">
         <span>预约数量（1–10 枚）</span>
-        <input id="appointmentQuantity" type="number" min="1" max="10" step="1" value="10" required>
+        <div class="input-wrap input-wrap--with-icon">
+          <input id="appointmentQuantity" type="number" min="1" max="10" step="1" value="10" required>
+          <span id="appointmentQuantityHint" class="input-hint" aria-live="polite" hidden></span>
+        </div>
       </label>
 
       <label class="input-group">
         <span>兑换日期偏好（页面要求时填写）</span>
-        <input id="appointmentDate" type="date" min="2027-01-05" max="2027-01-11">
+        <div class="input-wrap input-wrap--with-icon">
+          <input id="appointmentDate" type="date" min="2027-01-05" max="2027-01-11">
+          <span id="appointmentDateHint" class="input-hint" aria-live="polite" hidden></span>
+        </div>
       </label>
 
       <fieldset class="branch-group">

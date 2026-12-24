@@ -10,6 +10,13 @@
     district: document.getElementById('district'),
     appointmentQuantity: document.getElementById('appointmentQuantity'),
     appointmentDate: document.getElementById('appointmentDate'),
+    hints: {
+      userName: document.getElementById('userNameHint'),
+      idCard: document.getElementById('idCardHint'),
+      phone: document.getElementById('phoneHint'),
+      appointmentQuantity: document.getElementById('appointmentQuantityHint'),
+      appointmentDate: document.getElementById('appointmentDateHint')
+    },
     branchFields: document.getElementById('branchFields'),
     branches: Object.create(null),
     formError: document.getElementById('formError'),
@@ -17,11 +24,15 @@
     closeEditor: document.getElementById('closeEditor')
   };
 
+  const VALIDATED_FIELDS = ['userName', 'idCard', 'phone', 'appointmentQuantity', 'appointmentDate'];
+
   const parameters = new URLSearchParams(window.location.search);
   const mode = parameters.get('mode') === 'edit' ? 'edit' : 'add';
   const profileId = parameters.get('id');
   let preservedLegacyBranch = '';
   let preservedExtraBranches = {};
+  let savedProfiles = [];
+  const touchedFields = new Set();
 
   document.addEventListener('DOMContentLoaded', initialize);
 
@@ -31,8 +42,29 @@
     renderBranchCatalog();
 
     const result = await storage.get('profiles');
-    const profiles = Array.isArray(result.profiles) ? result.profiles : [];
-    if (mode === 'edit') loadProfile(profiles);
+    savedProfiles = Array.isArray(result.profiles) ? result.profiles : [];
+    if (mode === 'edit') {
+      loadProfile(savedProfiles);
+      for (const field of VALIDATED_FIELDS) touchedFields.add(field);
+      validateAllFields();
+    }
+
+    for (const field of VALIDATED_FIELDS) {
+      const input = elements[field];
+      if (!input) continue;
+      input.addEventListener('input', () => {
+        if (String(input.value || '').trim()) touchedFields.add(field);
+        validateField(field);
+      });
+      input.addEventListener('change', () => {
+        touchedFields.add(field);
+        validateField(field);
+      });
+      input.addEventListener('blur', () => {
+        touchedFields.add(field);
+        validateField(field);
+      });
+    }
 
     for (const [, controls] of getBranchControls()) {
       controls.select.addEventListener('change', () => updateCustomVisibility(controls));
@@ -109,7 +141,9 @@
     elements.idCard.value = profile.idCard || '';
     elements.phone.value = profile.phone || '';
     elements.district.value = profile.district || '';
-    elements.appointmentQuantity.value = profile.appointmentQuantity || 10;
+    elements.appointmentQuantity.value = profile.appointmentQuantity === undefined || profile.appointmentQuantity === null
+      ? 10
+      : String(profile.appointmentQuantity);
     elements.appointmentDate.value = profile.appointmentDate || '';
     preservedLegacyBranch = profile.legacyBranch || profile.appointmentBranch || '';
     preservedExtraBranches = {};
@@ -132,13 +166,15 @@
     event.preventDefault();
     elements.formError.textContent = '';
 
+    const rawQuantity = String(elements.appointmentQuantity.value ?? '').trim();
+    const parsedQuantity = rawQuantity === '' ? '' : Number(rawQuantity);
     const profile = {
       id: profileId || createProfileId(),
       userName: elements.userName.value.trim(),
       idCard: elements.idCard.value.trim().toUpperCase(),
       phone: elements.phone.value.trim(),
       district: elements.district.value.trim(),
-      appointmentQuantity: Number(elements.appointmentQuantity.value),
+      appointmentQuantity: Number.isNaN(parsedQuantity) ? rawQuantity : parsedQuantity,
       appointmentDate: elements.appointmentDate.value,
       branches: {
         ...preservedExtraBranches,
@@ -150,19 +186,11 @@
       legacyBranch: preservedLegacyBranch
     };
 
-    const validationMessage = validateProfile(profile);
-    if (validationMessage) {
-      elements.formError.textContent = validationMessage;
-      return;
-    }
-
     const result = await storage.get('profiles');
     const profiles = Array.isArray(result.profiles) ? result.profiles : [];
-    const duplicate = profiles.find(item => item.idCard === profile.idCard && item.id !== profile.id);
-    if (duplicate) {
-      elements.formError.textContent = '这张身份证已经保存在另一条资料中。';
-      return;
-    }
+    savedProfiles = profiles;
+    for (const field of VALIDATED_FIELDS) touchedFields.add(field);
+    validateAllFields();
 
     const existingIndex = profiles.findIndex(item => item.id === profile.id);
     if (existingIndex >= 0) profiles[existingIndex] = profile;
@@ -212,23 +240,62 @@
     select.append(option);
   }
 
-  function validateProfile(profile) {
-    if (!profile.userName || !profile.idCard || !profile.phone) {
-      return '请填写姓名、身份证号和手机号。';
+  function getFieldValidationHint(field) {
+    const touched = touchedFields.has(field);
+    if (field === 'userName') {
+      const value = String(elements.userName?.value || '').trim();
+      return !value && touched ? '未填写' : '';
     }
-    if (!isValidChineseId(profile.idCard)) {
-      return '请输入有效的 18 位第二代居民身份证号。';
+    if (field === 'idCard') {
+      const value = String(elements.idCard?.value || '').trim().toUpperCase();
+      if (!value) return touched ? '未填写' : '';
+      if (!isValidChineseId(value)) return '格式不正确';
+      const duplicate = savedProfiles.some(item => item.idCard && item.idCard === value && item.id !== profileId);
+      if (duplicate) return '身份证重复';
+      return '';
     }
-    if (!/^1[3-9]\d{9}$/.test(profile.phone)) {
-      return '请输入有效的 11 位手机号。';
+    if (field === 'phone') {
+      const value = String(elements.phone?.value || '').trim();
+      if (!value) return touched ? '未填写' : '';
+      if (!/^1[3-9]\d{9}$/.test(value)) return '格式不正确';
+      return '';
     }
-    if (!Number.isInteger(profile.appointmentQuantity) || profile.appointmentQuantity < 1 || profile.appointmentQuantity > 10) {
-      return '预约数量请填写 1 到 10 之间的整数。';
+    if (field === 'appointmentQuantity') {
+      const raw = String(elements.appointmentQuantity?.value ?? '').trim();
+      if (!raw) return touched ? '未填写' : '';
+      const num = Number(raw);
+      if (!Number.isInteger(num) || num < 1 || num > 10) return '需填 1-10';
+      return '';
     }
-    if (profile.appointmentDate && (profile.appointmentDate < '2027-01-05' || profile.appointmentDate > '2027-01-11')) {
-      return '兑换日期请选择 2027 年 1 月 5 日至 1 月 11 日之间的日期。';
+    if (field === 'appointmentDate') {
+      const value = String(elements.appointmentDate?.value || '').trim();
+      if (value && (value < '2027-01-05' || value > '2027-01-11')) return '超出日期范围';
+      return '';
     }
     return '';
+  }
+
+  function validateField(field) {
+    const input = elements[field];
+    const hint = elements.hints[field];
+    const message = getFieldValidationHint(field);
+    if (hint) {
+      hint.textContent = message;
+      hint.hidden = !message;
+    }
+    const wrap = input?.closest?.('.input-wrap');
+    if (wrap) wrap.classList.toggle('has-hint', Boolean(message));
+    if (input) {
+      if (message) input.setAttribute('aria-invalid', 'true');
+      else input.removeAttribute?.('aria-invalid');
+    }
+    return message;
+  }
+
+  function validateAllFields() {
+    for (const field of VALIDATED_FIELDS) {
+      validateField(field);
+    }
   }
 
   function isValidChineseId(idCard) {

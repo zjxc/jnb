@@ -8,18 +8,13 @@
 </head>
 <body>
   <main class="app-shell">
-    <header class="app-header">
-      <div>
-        <h1>纪念币预约助手</h1>
-        <p>江苏省 · 南通市</p>
-      </div>
-      <button id="addProfile" class="icon-button" type="button" aria-label="添加资料" title="添加资料">+</button>
-    </header>
-
     <section class="section profile-section" aria-labelledby="profileTitle">
       <div class="section-heading">
-        <h2 id="profileTitle">预约资料</h2>
-        <span id="activeBank" class="bank-badge">检测页面中</span>
+        <div class="section-title-group">
+          <h2 id="profileTitle">预约资料</h2>
+          <span id="activeBank" class="bank-badge" hidden></span>
+        </div>
+        <button id="addProfile" class="icon-button" type="button" aria-label="添加资料" title="添加资料">+</button>
       </div>
       <label class="field-label" for="profileSelect">选择预约人</label>
       <select id="profileSelect"></select>
@@ -35,7 +30,7 @@
 
     <section class="section bank-section" aria-labelledby="banksTitle">
       <div class="section-heading">
-        <h2 id="banksTitle">南通预约入口</h2>
+        <h2 id="banksTitle">预约入口</h2>
       </div>
       <div id="bankLinks" class="bank-links"></div>
     </section>
