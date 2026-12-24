@@ -29,6 +29,81 @@
       && Boolean(document.querySelector('.el-select input[placeholder="请选择省"]'));
   }
 
+  function dispatchMouseSequence(target, types) {
+    const MouseCtor = typeof MouseEvent === 'function' ? MouseEvent : Event;
+    const PointerCtor = typeof PointerEvent === 'function' ? PointerEvent : MouseCtor;
+    for (const type of types) {
+      const Ctor = type.startsWith('pointer') ? PointerCtor : MouseCtor;
+      const buttons = type.endsWith('down') ? 1 : 0;
+      target.dispatchEvent(new Ctor(type, {
+        bubbles: true,
+        cancelable: true,
+        view: window,
+        button: 0,
+        buttons
+      }));
+    }
+  }
+
+  function safeRelatedTarget(target) {
+    if (!target) return null;
+    if (typeof EventTarget === 'function' && !(target instanceof EventTarget)) return null;
+    return target;
+  }
+
+  function focusControl(control) {
+    if (!control || control.disabled) return;
+    const previous = document.activeElement;
+    const shouldBlurPrevious = Boolean(
+      previous && previous !== control && previous !== document.body && previous !== document.documentElement
+    );
+    let blurFired = false;
+    let focusFired = false;
+    const onBlur = () => { blurFired = true; };
+    const onFocus = () => { focusFired = true; };
+
+    if (shouldBlurPrevious) previous.addEventListener('blur', onBlur, true);
+    control.addEventListener('focus', onFocus, true);
+    try {
+      control.focus({ preventScroll: true });
+    } catch {
+      control.focus();
+    } finally {
+      if (shouldBlurPrevious) previous.removeEventListener('blur', onBlur, true);
+      control.removeEventListener('focus', onFocus, true);
+    }
+
+    // 扩展弹窗打开时银行页未获得窗口焦点，Chromium 的 el.focus() 不会派发 focus/blur 事件，需补发以触发 Vue/Element UI 懒加载。
+    const FocusCtor = typeof FocusEvent === 'function' ? FocusEvent : Event;
+    if (shouldBlurPrevious && !blurFired) {
+      const nextTarget = safeRelatedTarget(control);
+      previous.dispatchEvent(new FocusCtor('blur', { bubbles: false, cancelable: false, relatedTarget: nextTarget }));
+      previous.dispatchEvent(new FocusCtor('focusout', { bubbles: true, cancelable: false, relatedTarget: nextTarget }));
+    }
+    if (!focusFired) {
+      const prevTarget = safeRelatedTarget(shouldBlurPrevious ? previous : null);
+      control.dispatchEvent(new FocusCtor('focus', { bubbles: false, cancelable: false, relatedTarget: prevTarget }));
+      control.dispatchEvent(new FocusCtor('focusin', { bubbles: true, cancelable: false, relatedTarget: prevTarget }));
+    }
+  }
+
+  function blurControl(control) {
+    if (!control) return;
+    let blurFired = false;
+    const onBlur = () => { blurFired = true; };
+    control.addEventListener('blur', onBlur, true);
+    try {
+      control.blur();
+    } finally {
+      control.removeEventListener('blur', onBlur, true);
+    }
+    if (!blurFired) {
+      const FocusCtor = typeof FocusEvent === 'function' ? FocusEvent : Event;
+      control.dispatchEvent(new FocusCtor('blur', { bubbles: false, cancelable: false }));
+      control.dispatchEvent(new FocusCtor('focusout', { bubbles: true, cancelable: false }));
+    }
+  }
+
   function bankcommDateText(value) {
     const parts = /^(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})日?$/.exec(String(value ?? '').replace(/\s/g, ''));
     return parts ? [parts[1], parts[2].padStart(2, '0'), parts[3].padStart(2, '0')].join('-') : '';
@@ -59,8 +134,8 @@
       }
     }
 
-    if (document.activeElement === input && !panelOpen()) input.blur();
-    input.focus({ preventScroll: true });
+    if (document.activeElement === input && !panelOpen()) blurControl(input);
+    focusControl(input);
     await new Promise(resolve => setTimeout(resolve, 0));
     if (!stillEditing()) return false;
     dom.setControlValue(input, iso, false);
@@ -96,7 +171,7 @@
     };
 
     if (!panels().length) {
-      input.focus();
+      focusControl(input);
       // Element UI 通常在 focus 时打开。某些版本绑定 click，或输入框本来就有焦点。
       await Promise.resolve();
       if (!panels().length) input.click();
@@ -202,34 +277,99 @@
       const openMenus = () => [...document.querySelectorAll('.el-select-dropdown')].filter(el => dom.isVisible(el));
       const openBefore = new Set(openMenus());
       const wrapper = input.closest('.el-select');
-      const expanded = () => input.getAttribute('aria-expanded') === 'true'
-        || Boolean(wrapper.querySelector('.el-select__caret.is-reverse'));
-      const wasOpen = expanded();
-      if (!wasOpen) input.click();
-      const match = await waitFor(() => {
+      const isExpanded = (elInput = input, elWrapper = wrapper) => elInput.getAttribute('aria-expanded') === 'true'
+        || Boolean(elWrapper?.querySelector('.el-select__caret.is-reverse'));
+      const wasOpen = isExpanded();
+
+      function findMenu(elInput = input, elWrapper = wrapper) {
         const roots = openMenus();
-        const id = input.getAttribute('aria-controls') || input.getAttribute('aria-owns');
+        const id = elInput.getAttribute('aria-controls') || elInput.getAttribute('aria-owns');
         const linked = id && document.getElementById(id)?.closest('.el-select-dropdown');
-        let menus = roots.filter(menu => menu === linked || wrapper.contains(menu) || !openBefore.has(menu));
-        if (!menus.length && wasOpen && roots.length === 1) menus = roots;
-        if (menus.length !== 1) return null;
-        const options = [...menus[0].querySelectorAll('.el-select-dropdown__item, [role="option"]')];
+        let menus = roots.filter(menu => menu === linked || elWrapper?.contains(menu) || !openBefore.has(menu));
+        if (!menus.length && (wasOpen || isExpanded(elInput, elWrapper)) && roots.length === 1) menus = roots;
+        return menus.length === 1 ? menus[0] : null;
+      }
+
+      async function openSelect(elInput, elWrapper) {
+        dispatchMouseSequence(elInput, ['pointerdown', 'mousedown']);
+        focusControl(elInput);
+        dispatchMouseSequence(elInput, ['pointerup', 'mouseup']);
+        elInput.click();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        if (!active()) throw new Error('cancelled');
+        if (!isExpanded(elInput, elWrapper) && !findMenu(elInput, elWrapper)) {
+          elInput.click();
+        }
+      }
+
+      function findOption() {
+        const currentInput = picker(hint) || input;
+        const currentWrapper = currentInput.closest('.el-select') || wrapper;
+        const menu = findMenu(currentInput, currentWrapper);
+        if (!menu) return null;
+        const options = [...menu.querySelectorAll('.el-select-dropdown__item, [role="option"]')];
         const exact = options.filter(option => {
           const label = option.querySelector('[title]')?.getAttribute('title') || option.textContent;
           return label.trim() === target && dom.isVisible(option);
         });
         return exact.length === 1 ? exact[0] : null;
-      });
+      }
+
+      if (!wasOpen) {
+        await openSelect(input, wrapper);
+      } else {
+        focusControl(input);
+      }
+
+      let match = await waitFor(findOption, 2000);
+      if (!match) {
+        const currentInput = picker(hint) || input;
+        const currentWrapper = currentInput.closest('.el-select') || wrapper;
+        const menu = findMenu(currentInput, currentWrapper);
+        const hasVisibleOptions = Boolean(menu
+          && [...menu.querySelectorAll('.el-select-dropdown__item, [role="option"]')]
+            .some(option => dom.isVisible(option)));
+        const isLoading = Boolean(menu && /加载中|loading/i.test(menu.textContent || ''));
+        if (!hasVisibleOptions && !isLoading) {
+          focusControl(currentInput);
+          if (!isExpanded(currentInput, currentWrapper) && !findMenu(currentInput, currentWrapper)) {
+            await openSelect(currentInput, currentWrapper);
+          } else {
+            await new Promise(resolve => setTimeout(resolve, 250));
+            if (!active()) throw new Error('cancelled');
+            const menuAfterFocus = findMenu(currentInput, currentWrapper);
+            const loadedAfterFocus = Boolean(menuAfterFocus
+              && [...menuAfterFocus.querySelectorAll('.el-select-dropdown__item, [role="option"]')]
+                .some(option => dom.isVisible(option)));
+            if (!loadedAfterFocus) {
+              currentInput.click();
+              await new Promise(resolve => setTimeout(resolve, 80));
+              if (!active()) throw new Error('cancelled');
+              if (!findOption() && (isExpanded(currentInput, currentWrapper) || findMenu(currentInput, currentWrapper))) {
+                currentInput.click();
+                await new Promise(resolve => setTimeout(resolve, 80));
+                if (!active()) throw new Error('cancelled');
+              }
+              if (!findOption() && !isExpanded(currentInput, currentWrapper) && !findMenu(currentInput, currentWrapper)) {
+                await openSelect(currentInput, currentWrapper);
+              }
+            }
+          }
+        }
+        match = await waitFor(findOption, 6000);
+      }
       if (isBranch && match) {
         const remaining = match.textContent.match(/剩余\s*([\d,]+)/);
         if (remaining) quota = Number(remaining[1].replace(/,/g, ''));
       }
+      const latestInput = picker(hint) || input;
+      const latestWrapper = latestInput.closest('.el-select') || wrapper;
       if (!match || match.matches('.is-disabled, [aria-disabled="true"], [disabled]')) {
-        if (expanded()) input.click();
+        if (isExpanded(latestInput, latestWrapper)) latestInput.click();
         return false;
       }
       if (alreadyChosen && match.matches('.selected, [aria-selected="true"]')) {
-        if (expanded()) input.click();
+        if (isExpanded(latestInput, latestWrapper)) latestInput.click();
       } else {
         match.click();
       }
@@ -273,7 +413,7 @@
         await afterNotice();
         const control = findBankcommField(bank, kind);
         if (!control || control.readOnly || !target || matchesField(control, kind, target)) continue;
-        control.focus();
+        focusControl(control);
         dom.setControlValue(control, String(target), true);
         control.blur();
         await new Promise(resolve => setTimeout(resolve, 0));

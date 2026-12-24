@@ -22,7 +22,7 @@ function extractHtmlScripts(htmlPath) {
   return matches.map(match => match[1]);
 }
 
-function createFakeDom({ url = 'https://example.com/' } = {}) {
+function createFakeDom({ url = 'https://example.com/', windowFocused = true } = {}) {
   const parsedUrl = new URL(url);
 
   class FakeEvent {
@@ -34,6 +34,9 @@ function createFakeDom({ url = 'https://example.com/' } = {}) {
       this.code = init.code;
       this.keyCode = init.keyCode;
       this.which = init.which;
+      this.button = init.button;
+      this.buttons = init.buttons;
+      this.relatedTarget = init.relatedTarget ?? null;
       this.defaultPrevented = false;
       this._stopped = false;
     }
@@ -246,13 +249,22 @@ function createFakeDom({ url = 'https://example.com/' } = {}) {
     }
 
     focus() {
+      const prev = doc.activeElement;
       doc.activeElement = this;
-      this.dispatchEvent(new FakeEvent('focus'));
+      if (windowFocused && prev !== this) {
+        if (prev && prev !== doc.body && prev !== doc.documentElement) {
+          prev.dispatchEvent(new FakeEvent('blur'));
+        }
+        this.dispatchEvent(new FakeEvent('focus'));
+      }
     }
 
     blur() {
-      if (doc.activeElement === this) doc.activeElement = doc.body;
-      this.dispatchEvent(new FakeEvent('blur'));
+      const wasActive = doc.activeElement === this;
+      if (wasActive) doc.activeElement = doc.body;
+      if (windowFocused && wasActive) {
+        this.dispatchEvent(new FakeEvent('blur'));
+      }
     }
 
     click() {
@@ -474,6 +486,9 @@ function createFakeDom({ url = 'https://example.com/' } = {}) {
     document: doc,
     chrome,
     Event: FakeEvent,
+    FocusEvent: FakeEvent,
+    MouseEvent: FakeEvent,
+    PointerEvent: FakeEvent,
     KeyboardEvent: FakeEvent,
     MutationObserver: FakeMutationObserver,
     URL,
@@ -925,6 +940,174 @@ test('交通银行独立模块：非预约页拦截、2027 单页表单与旧多
   assert.equal(lName.value, '周七');
   assert.equal(lId.value, '320602199505051234');
   assert.equal(lPhone.value, '13500135000');
+});
+
+test('交通银行独立模块：弹窗占焦导致页面失焦时仍能触发省/市懒加载与日期面板聚焦', async () => {
+  const manifest = JSON.parse(readText('manifest.json'));
+  const bankcommEntry = manifest.content_scripts.find(e => e.matches.some(m => m.includes('95559.com.cn')));
+  const env = createFakeDom({
+    url: 'https://apply.95559.com.cn/personbank/commemorativeOrderCoins/index.html#/order-coins',
+    windowFocused: false
+  });
+  const { FakeElement, doc } = env;
+
+  const eventLog = [];
+
+  function addElSelect(placeholder, { loadOn = 'focus', options = [], initiallyOpenEmpty = false, onSelect } = {}) {
+    const wrapper = new FakeElement('div', { className: 'el-select' });
+    const caret = new FakeElement('i', { className: initiallyOpenEmpty ? 'el-select__caret is-reverse' : 'el-select__caret' });
+    const input = new FakeElement('input', {
+      placeholder,
+      readonly: 'readonly',
+      'aria-expanded': initiallyOpenEmpty ? 'true' : 'false'
+    });
+    const menu = new FakeElement('div', { className: 'el-select-dropdown', visible: initiallyOpenEmpty });
+    const empty = new FakeElement('p', { className: 'el-select-dropdown__empty', textContent: '无数据' });
+    menu.append(empty);
+
+    let loaded = false;
+    const renderOptions = () => {
+      if (loaded) return;
+      loaded = true;
+      setTimeout(() => {
+        menu.replaceChildren(...options.map(item => {
+          const li = new FakeElement('li', { className: 'el-select-dropdown__item', textContent: item.display });
+          const span = new FakeElement('span', { title: item.label, textContent: item.display });
+          li.replaceChildren(span);
+          li._onClick = () => {
+            input.value = item.label;
+            menu._visible = false;
+            input.setAttribute('aria-expanded', 'false');
+            caret.classList.remove('is-reverse');
+            if (onSelect) onSelect(item);
+          };
+          return li;
+        }));
+      }, 15);
+    };
+
+    input.addEventListener('focus', () => {
+      eventLog.push(`${placeholder}:focus`);
+      if (loadOn === 'focus') renderOptions();
+    });
+    wrapper.addEventListener('mousedown', () => {
+      eventLog.push(`${placeholder}:mousedown`);
+      if (loadOn === 'mousedown') renderOptions();
+    });
+
+    // 模拟 Element UI toggleMenu：点击切换可见状态并调用 input.focus()（失焦标签页下原生 focus 不触发事件）
+    input._onClick = () => {
+      const nextOpen = !menu._visible;
+      menu._visible = nextOpen;
+      input.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+      if (nextOpen) {
+        caret.classList.add('is-reverse');
+        input.focus();
+      } else {
+        caret.classList.remove('is-reverse');
+      }
+    };
+
+    wrapper.append(input, caret);
+    doc.body.append(wrapper, menu);
+    return { input, menu };
+  }
+
+  function addFieldRow(labelText, control) {
+    const item = new FakeElement('div', { className: 'el-form-item' });
+    const label = new FakeElement('label', { className: 'el-form-item__label', textContent: labelText });
+    const content = new FakeElement('div', { className: 'el-form-item__content' });
+    content.append(control);
+    item.append(label, content);
+    doc.body.append(item);
+    return content;
+  }
+
+  const addrVal = new FakeElement('div', { textContent: '' });
+  const quotaVal = new FakeElement('div', { textContent: '' });
+  addFieldRow('网点地址', addrVal);
+  addFieldRow('网点可预约数量', quotaVal);
+
+  // 模拟省下拉框：点击仅展开“无数据”，只有 focus 事件真正触发时才异步加载省份列表
+  const { input: provInput } = addElSelect('请选择省', {
+    loadOn: 'focus',
+    options: [{ label: '江苏省', display: '江苏省' }, { label: '浙江省', display: '浙江省' }]
+  });
+  // 模拟市下拉框：依赖 mousedown 懒加载
+  const { input: cityInput } = addElSelect('请选择市', {
+    loadOn: 'mousedown',
+    options: [{ label: '南通市', display: '南通市' }]
+  });
+  // 模拟区下拉框：已提前展开但显示“无数据”，靠补发 focus 加载
+  const { input: distInput } = addElSelect('请选择区', {
+    loadOn: 'focus',
+    initiallyOpenEmpty: true,
+    options: [{ label: '崇川区', display: '崇川区' }]
+  });
+  const { input: branchInput } = addElSelect('请选择预约兑换的网点', {
+    loadOn: 'focus',
+    options: [{ label: '南通分行营业部', display: '南通分行营业部 剩余 200' }],
+    onSelect: () => {
+      addrVal.textContent = '江苏省南通市崇川区人民中路78号';
+      quotaVal.textContent = '200';
+    }
+  });
+
+  const nameInput = new FakeElement('input', { placeholder: '请输入客户姓名' });
+  const idInput = new FakeElement('input', { placeholder: '请输入证件号码' });
+  const phoneInput = new FakeElement('input', { placeholder: '请输入手机号码' });
+  const qtyInput = new FakeElement('input', { placeholder: '请输入预约数量' });
+  addFieldRow('客户姓名', nameInput);
+  addFieldRow('证件号码', idInput);
+  addFieldRow('手机号码', phoneInput);
+  addFieldRow('预约数量', qtyInput);
+
+  const dateEditor = new FakeElement('div', { className: 'el-date-editor' });
+  const dateInput = new FakeElement('input', { placeholder: '请选择兑换日期' });
+  const datePanel = new FakeElement('div', { className: 'el-date-picker', visible: false });
+  dateInput.addEventListener('focus', () => {
+    datePanel._visible = true;
+  });
+  dateInput.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.keyCode === 13) {
+      datePanel._visible = false;
+      dateInput.blur();
+    }
+  });
+  dateEditor.append(dateInput);
+  addFieldRow('兑换日期', dateEditor);
+  doc.body.append(datePanel);
+
+  addFieldRow('附加码', new FakeElement('input', { placeholder: '请输入附加码' }));
+  addFieldRow('短信验证码', new FakeElement('input', { placeholder: '请输入短信验证码' }));
+
+  env.loadScripts(bankcommEntry.js);
+  const resp = await env.sendRuntimeMessage({
+    action: 'fillAppointment',
+    bankKey: 'bankcomm',
+    profile: {
+      userName: '赵六',
+      idCard: '320602199404041234',
+      phone: '13600136000',
+      district: '崇川区',
+      appointmentQuantity: 10,
+      appointmentDate: '2027-01-06',
+      branches: { bankcomm: '南通分行营业部' }
+    }
+  });
+
+  assert.equal(resp.success, true);
+  assert.equal(resp.branchStatus, 'selected');
+  assert.equal(resp.dateStatus, 'selected');
+  assert.deepEqual(plain(resp.missing), []);
+  assert.equal(provInput.value, '江苏省');
+  assert.equal(cityInput.value, '南通市');
+  assert.equal(distInput.value, '崇川区');
+  assert.equal(branchInput.value, '南通分行营业部');
+  assert.equal(dateInput.value, '2027-01-06');
+  assert.ok(eventLog.includes('请选择省:focus'));
+  assert.ok(eventLog.includes('请选择市:mousedown'));
+  assert.ok(eventLog.includes('请选择区:focus'));
 });
 
 test('华夏银行独立模块：通过通用字段匹配回填并跳过验证码输入框', async () => {
