@@ -17,7 +17,25 @@
       province: '江苏省',
       city: '南通市'
     },
-    selectors: {},
+    selectors: {
+      captchaInput: [
+        '#picCode',
+        '#imgCode',
+        '#verifyCode',
+        '#captcha',
+        'input[placeholder*="图形验证码"]',
+        'input[placeholder*="验证码"]'
+      ],
+      captchaImage: [
+        '#picCodeImg',
+        '#imgCodeImg',
+        '#verifyCodeImg',
+        '#captchaImg',
+        'img[src*="captcha" i]',
+        'img[src*="verify" i]',
+        'img[src*="code" i]'
+      ]
+    },
     branches: [
       { district: '崇川区', name: '南通分行营业部' },
       { district: '海门区', name: '海门支行' },

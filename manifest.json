@@ -10,7 +10,9 @@
     "https://static.jnb.icbc.com.cn/*",
     "https://pbank.psbc.com/*",
     "https://jnb.hxb.com.cn/*",
-    "https://mcm.hxb.com.cn/*"
+    "https://mcm.hxb.com.cn/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*"
   ],
   "action": {
     "default_title": "纪念币预约助手 2027",
@@ -31,6 +33,7 @@
       "js": [
         "shared/bank-registry.js",
         "shared/dom-utils.js",
+        "shared/ocr-client.js",
         "shared/generic-form.js",
         "banks/icbc/config.js",
         "banks/icbc/form.js",
@@ -45,6 +48,7 @@
       "js": [
         "shared/bank-registry.js",
         "shared/dom-utils.js",
+        "shared/ocr-client.js",
         "shared/generic-form.js",
         "banks/bankcomm/config.js",
         "banks/bankcomm/form.js",
@@ -59,6 +63,7 @@
       "js": [
         "shared/bank-registry.js",
         "shared/dom-utils.js",
+        "shared/ocr-client.js",
         "shared/generic-form.js",
         "banks/psbc/config.js",
         "banks/psbc/form.js",
@@ -74,6 +79,7 @@
       "js": [
         "shared/bank-registry.js",
         "shared/dom-utils.js",
+        "shared/ocr-client.js",
         "shared/generic-form.js",
         "banks/hxb/config.js",
         "banks/hxb/form.js",

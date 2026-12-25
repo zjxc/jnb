@@ -38,6 +38,18 @@
       date: [
         'input[placeholder*="兑换日期"]',
         'input[type="date"]'
+      ],
+      captchaInput: [
+        'input[placeholder*="附加码"]',
+        'input[placeholder*="图形验证码"]',
+        'input[name*="captcha" i]',
+        'input[id*="captcha" i]'
+      ],
+      captchaImage: [
+        '.el-form-item img[src*="captcha" i]',
+        '.el-form-item img[src*="code" i]',
+        '.el-form-item img[src*="verify" i]',
+        '.el-form-item img[src^="data:image/"]'
       ]
     },
     branches: [

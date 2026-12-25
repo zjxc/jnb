@@ -1,5 +1,6 @@
 (function (JNB) {
   const storage = JNB.storage;
+  const DEFAULT_OCR_ENDPOINT = 'http://127.0.0.1:9898';
 
   const elements = {
     addProfile: document.getElementById('addProfile'),
@@ -10,6 +11,10 @@
     activeBank: document.getElementById('activeBank'),
     fillButton: document.getElementById('fillButton'),
     status: document.getElementById('status'),
+    ocrAutoFill: document.getElementById('ocrAutoFill'),
+    ocrStatusDot: document.getElementById('ocrStatusDot'),
+    ocrStatusText: document.getElementById('ocrStatusText'),
+    refreshOcrStatus: document.getElementById('refreshOcrStatus'),
     bankLinks: document.getElementById('bankLinks'),
     importData: document.getElementById('importData'),
     exportData: document.getElementById('exportData'),
@@ -20,6 +25,9 @@
   let currentBankKey = '';
   let currentWindowId = null;
   let isFilling = false;
+  let ocrAutoFill = true;
+  let ocrEndpoint = DEFAULT_OCR_ENDPOINT;
+  let ocrHealthTimer = null;
 
   document.addEventListener('DOMContentLoaded', initialize);
 
@@ -28,8 +36,36 @@
     chrome.storage.local.remove('jnb27BankcommApiCache');
     renderBankLinks();
     currentWindowId = await queryCurrentWindowId();
+    await loadOcrSettings();
     await loadProfiles();
     await detectCurrentBank();
+    refreshOcrHealth();
+
+    if (typeof setInterval === 'function') {
+      ocrHealthTimer = setInterval(() => {
+        if (document.visibilityState !== 'hidden') refreshOcrHealth(true);
+      }, 10000);
+    }
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('focus', () => refreshOcrHealth(true));
+      window.addEventListener('unload', () => {
+        if (ocrHealthTimer !== null && typeof clearInterval === 'function') {
+          clearInterval(ocrHealthTimer);
+          ocrHealthTimer = null;
+        }
+      });
+    }
+
+    if (elements.ocrAutoFill) {
+      elements.ocrAutoFill.addEventListener('change', async () => {
+        ocrAutoFill = Boolean(elements.ocrAutoFill.checked);
+        await storage.set({ ocrAutoFill });
+        if (ocrAutoFill) refreshOcrHealth(true);
+      });
+    }
+    if (elements.refreshOcrStatus) {
+      elements.refreshOcrStatus.addEventListener('click', () => refreshOcrHealth(false));
+    }
 
     elements.addProfile.addEventListener('click', () => openEditor('add'));
     elements.editProfile.addEventListener('click', () => {
@@ -74,6 +110,51 @@
       if (changes.profiles || changes.selectedProfileId) {
         loadProfiles();
       }
+      if (changes.ocrAutoFill || changes.ocrEndpoint) {
+        loadOcrSettings().then(() => refreshOcrHealth(true));
+      }
+    });
+  }
+
+  async function loadOcrSettings() {
+    const stored = await storage.get(['ocrAutoFill', 'ocrEndpoint']);
+    ocrAutoFill = stored.ocrAutoFill !== false;
+    ocrEndpoint = stored.ocrEndpoint || DEFAULT_OCR_ENDPOINT;
+    if (elements.ocrAutoFill) {
+      elements.ocrAutoFill.checked = ocrAutoFill;
+    }
+  }
+
+  function renderOcrStatus(state, text) {
+    if (elements.ocrStatusDot) {
+      elements.ocrStatusDot.className = `ocr-dot is-${state}`;
+    }
+    if (elements.ocrStatusText) {
+      elements.ocrStatusText.textContent = text;
+    }
+  }
+
+  function refreshOcrHealth(silent = false) {
+    if (!elements.ocrStatusDot && !elements.ocrStatusText) return Promise.resolve();
+    if (!silent) {
+      renderOcrStatus('checking', '检测本机服务中…');
+    }
+    return new Promise(resolve => {
+      if (!chrome.runtime?.sendMessage) {
+        renderOcrStatus('offline', '本机服务离线');
+        resolve();
+        return;
+      }
+      chrome.runtime.sendMessage({ action: 'ocrHealth', endpoint: ocrEndpoint }, response => {
+        if (chrome.runtime?.lastError || !response?.online) {
+          renderOcrStatus('offline', '本机服务未启动');
+          resolve();
+          return;
+        }
+        const latency = typeof response.latencyMs === 'number' ? ` (${response.latencyMs}ms)` : '';
+        renderOcrStatus('online', `本机服务在线${latency}`);
+        resolve();
+      });
     });
   }
 
@@ -222,7 +303,11 @@
     chrome.tabs.sendMessage(tab.id, {
       action: 'fillAppointment',
       bankKey: currentBankKey,
-      profile
+      profile,
+      ocrSettings: {
+        enabled: ocrAutoFill,
+        endpoint: ocrEndpoint
+      }
     }, response => {
       isFilling = false;
       elements.fillButton.disabled = !currentBankKey || profiles.length === 0;
@@ -235,6 +320,12 @@
       if (!response || !response.success) {
         setStatus(response?.message || '没有找到可填写的预约表单。', 'error');
         return;
+      }
+
+      if (response.captchaStatus === 'offline') {
+        renderOcrStatus('offline', '本机服务未启动');
+      } else if (response.captchaStatus === 'filled') {
+        renderOcrStatus('online', '本机服务在线');
       }
 
       const filled = response.filled.join('、') || '未找到个人资料字段';

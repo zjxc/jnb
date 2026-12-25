@@ -442,6 +442,8 @@ function createFakeDom({ url = 'https://example.com/', windowFocused = true } = 
   const sidePanelCalls = { setPanelBehavior: [], open: [] };
   let activeTab = { id: 1, url, windowId: 100, active: true };
   let closeCount = 0;
+  let runtimeSendHandler = null;
+  let fetchHandler = null;
 
   const chrome = {
     runtime: {
@@ -462,6 +464,13 @@ function createFakeDom({ url = 'https://example.com/', windowFocused = true } = 
       onMessage: {
         addListener(fn) {
           messageListeners.push(fn);
+        }
+      },
+      sendMessage(msg, cb) {
+        if (typeof runtimeSendHandler === 'function') {
+          Promise.resolve(runtimeSendHandler(msg)).then(res => cb && cb(res));
+        } else if (cb) {
+          cb({ success: false, offline: true, error: 'mock offline' });
         }
       }
     },
@@ -568,6 +577,11 @@ function createFakeDom({ url = 'https://example.com/', windowFocused = true } = 
     URL,
     URLSearchParams,
     Blob,
+    AbortController,
+    fetch(input, init) {
+      if (typeof fetchHandler === 'function') return fetchHandler(input, init);
+      return Promise.reject(new Error('mock fetch offline'));
+    },
     console,
     addEventListener(type, fn) {
       if (!winListeners.has(type)) winListeners.set(type, new Set());
@@ -587,6 +601,12 @@ function createFakeDom({ url = 'https://example.com/', windowFocused = true } = 
       return timer;
     },
     clearTimeout,
+    setInterval(fn, delay, ...args) {
+      const timer = setInterval(fn, delay, ...args);
+      if (typeof timer.unref === 'function') timer.unref();
+      return timer;
+    },
+    clearInterval,
     queueMicrotask,
     confirm: () => true,
     close: () => {
@@ -648,6 +668,12 @@ function createFakeDom({ url = 'https://example.com/', windowFocused = true } = 
     setActiveTab(next) {
       activeTab = { ...activeTab, ...next };
     },
+    setRuntimeSendHandler(fn) {
+      runtimeSendHandler = fn;
+    },
+    setFetchHandler(fn) {
+      fetchHandler = fn;
+    },
     getCloseCount() {
       return closeCount;
     }
@@ -659,6 +685,7 @@ test('manifest.json 结构、脚本路径、域名权限与银行配置完全一
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.content_scripts.length, 4);
   assert.ok(manifest.permissions.includes('sidePanel'), 'permissions 缺少 sidePanel');
+  assert.ok(manifest.host_permissions.includes('http://127.0.0.1/*'), 'host_permissions 缺少本机 OCR 服务权限');
   assert.equal(manifest.action.default_popup, undefined, '应使用侧边栏展开而非默认弹窗');
   assert.equal(manifest.side_panel?.default_path, 'popup.html');
   assert.equal(manifest.background?.service_worker, 'background.js');
@@ -672,6 +699,7 @@ test('manifest.json 结构、脚本路径、域名权限与银行配置完全一
   }
 
   for (const entry of manifest.content_scripts) {
+    assert.ok(entry.js.includes('shared/ocr-client.js'), '每个银行内容脚本都应注入 shared/ocr-client.js');
     for (const script of entry.js) {
       assert.ok(fs.existsSync(path.join(ROOT, script)), `manifest 引用的脚本不存在: ${script}`);
     }
@@ -1477,4 +1505,315 @@ test('edit.js 校验不通过时在输入框内靠右展示红色提示且仍允
   assert.equal(editCtx.fields.phone.hint.textContent, '');
   assert.equal(editCtx.fields.phone.hint.hidden, true);
   assert.equal(editCtx.fields.phone.wrap.classList.contains('has-hint'), false);
+});
+
+test('background.js 本机 OCR HTTP 桥接与侧边栏开关/在线状态展示', async () => {
+  // 1. background.js: ocrHealth & ocrRecognize（在线与离线）
+  const bgEnv = createFakeDom();
+  const fetchCalls = [];
+  bgEnv.setFetchHandler(async (url, init) => {
+    fetchCalls.push({ url, method: init?.method, body: init?.body ? JSON.parse(init.body) : null });
+    if (url.endsWith('/status')) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { success: true, data: { ocr_enabled: true, version: '0.1.0' } };
+        }
+      };
+    }
+    if (url.endsWith('/ocr')) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { success: true, data: { text: 'A7K9' }, elapsed_ms: 5 };
+        }
+      };
+    }
+    throw new Error('unexpected url');
+  });
+
+  bgEnv.loadScripts(['background.js']);
+  const healthOnline = await bgEnv.sendRuntimeMessage({ action: 'ocrHealth' });
+  assert.equal(healthOnline.online, true);
+  assert.equal(healthOnline.endpoint, 'http://127.0.0.1:9898');
+
+  const ocrOk = await bgEnv.sendRuntimeMessage({
+    action: 'ocrRecognize',
+    image: 'data:image/png;base64,AA==',
+    charsetRange: 6
+  });
+  assert.equal(ocrOk.success, true);
+  assert.equal(ocrOk.text, 'A7K9');
+  assert.equal(fetchCalls[1].body.charset_range, 6);
+
+  bgEnv.setFetchHandler(async () => {
+    throw new Error('ECONNREFUSED');
+  });
+  const healthOffline = await bgEnv.sendRuntimeMessage({ action: 'ocrHealth' });
+  assert.equal(healthOffline.online, false);
+  const ocrOffline = await bgEnv.sendRuntimeMessage({ action: 'ocrRecognize', image: 'data:image/png;base64,AA==' });
+  assert.equal(ocrOffline.success, false);
+  assert.equal(ocrOffline.offline, true);
+
+  // 2. Side Panel: 自动识别开关 + 在线状态指示灯 + 刷新检测 + 下发 ocrSettings
+  const popupHtml = readText('popup.html');
+  assert.ok(popupHtml.includes('id="ocrAutoFill"'));
+  assert.ok(popupHtml.includes('id="ocrStatusDot"'));
+  assert.ok(popupHtml.includes('id="ocrStatusText"'));
+  assert.ok(popupHtml.includes('id="refreshOcrStatus"'));
+
+  const panelEnv = createFakeDom({ url: 'https://apply.95559.com.cn/personbank/commemorativeOrderCoins/index.html#/order-coins' });
+  const { FakeElement: PF, doc: pDoc } = panelEnv;
+  panelEnv.storageData.profiles = [{
+    id: 'p1',
+    userName: '张三',
+    idCard: '320602199001011234',
+    phone: '13800138000',
+    appointmentQuantity: 10,
+    branches: { bankcomm: '南通分行营业部' }
+  }];
+  let serviceOnline = true;
+  panelEnv.setRuntimeSendHandler(msg => {
+    if (msg.action === 'ocrHealth') {
+      return serviceOnline
+        ? { online: true, latencyMs: 4, endpoint: 'http://127.0.0.1:9898' }
+        : { online: false, error: '未启动' };
+    }
+    return { success: false };
+  });
+
+  let sentFillMsg = null;
+  panelEnv.chrome.tabs.sendMessage = (tabId, msg, cb) => {
+    sentFillMsg = msg;
+    cb({
+      success: true,
+      filled: ['姓名', '附加码'],
+      missing: [],
+      branchStatus: 'selected',
+      dateStatus: 'selected',
+      captchaStatus: 'filled',
+      captchaText: 'A7K9',
+      captchaLabel: '附加码',
+      stepStatus: 'complete',
+      reminder: '已自动识别附加码（A7K9）。'
+    });
+  };
+
+  for (const id of [
+    'addProfile', 'editProfile', 'deleteProfile', 'profileSelect',
+    'profileSummary', 'activeBank', 'fillButton', 'status',
+    'ocrStatusDot', 'ocrStatusText', 'refreshOcrStatus',
+    'bankLinks', 'importData', 'exportData', 'importFile'
+  ]) {
+    pDoc.body.append(new PF('div', { id }));
+  }
+  const ocrToggle = new PF('input', { id: 'ocrAutoFill', type: 'checkbox' });
+  ocrToggle.checked = true;
+  pDoc.body.append(ocrToggle);
+
+  panelEnv.loadScripts(extractHtmlScripts('popup.html'));
+  pDoc.dispatchEvent(new panelEnv.win.Event('DOMContentLoaded'));
+  await new Promise(resolve => setTimeout(resolve, 30));
+
+  assert.equal(ocrToggle.checked, true);
+  assert.equal(pDoc.getElementById('ocrStatusDot').classList.contains('is-online'), true);
+  assert.match(pDoc.getElementById('ocrStatusText').textContent, /本机服务在线/);
+
+  // 切换开关为关闭并持久化
+  ocrToggle.checked = false;
+  ocrToggle.dispatchEvent(new panelEnv.win.Event('change'));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(panelEnv.storageData.ocrAutoFill, false);
+
+  // 点击一键填写，确认透传 ocrSettings.enabled = false
+  pDoc.getElementById('fillButton').click();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(sentFillMsg.ocrSettings.enabled, false);
+
+  // 服务变为离线并点刷新
+  serviceOnline = false;
+  pDoc.getElementById('refreshOcrStatus').click();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(pDoc.getElementById('ocrStatusDot').classList.contains('is-offline'), true);
+  assert.equal(pDoc.getElementById('ocrStatusText').textContent, '本机服务未启动');
+});
+
+test('通用 OCR 与四家银行精准验证码识别：交行/邮储/工行/华夏分别调用并排除短信验证码', async () => {
+  const manifest = JSON.parse(readText('manifest.json'));
+  const sampleImgDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+  // 1. 交通银行：识别“附加码”且不触碰“短信验证码”，支持开关关闭跳过
+  {
+    const entry = manifest.content_scripts.find(e => e.matches.some(m => m.includes('95559.com.cn')));
+    const env = createFakeDom({
+      url: 'https://apply.95559.com.cn/personbank/commemorativeOrderCoins/index.html#/order-coins'
+    });
+    const { FakeElement, doc } = env;
+    const ocrRequests = [];
+    env.setRuntimeSendHandler(msg => {
+      if (msg.action === 'ocrRecognize') {
+        ocrRequests.push(msg);
+        return { success: true, text: 'K8M2', elapsedMs: 5 };
+      }
+      return { success: false };
+    });
+
+    function addSelect(placeholder, value) {
+      const wrap = new FakeElement('div', { className: 'el-select' });
+      const input = new FakeElement('input', { placeholder, value });
+      wrap.append(input);
+      doc.body.append(wrap);
+      return input;
+    }
+    function addRow(labelText, ...children) {
+      const item = new FakeElement('div', { className: 'el-form-item' });
+      const label = new FakeElement('label', { className: 'el-form-item__label', textContent: labelText });
+      const content = new FakeElement('div', { className: 'el-form-item__content' });
+      content.append(...children);
+      item.append(label, content);
+      doc.body.append(item);
+      return content;
+    }
+
+    addSelect('请选择省', '江苏省');
+    addSelect('请选择市', '南通市');
+    addSelect('请选择区', '崇川区');
+    addSelect('请选择预约兑换的网点', '南通分行营业部');
+    addRow('网点地址', new FakeElement('div', { textContent: '江苏省南通市崇川区人民中路78号' }));
+    addRow('网点可预约数量', new FakeElement('div', { textContent: '100' }));
+
+    addRow('客户姓名', new FakeElement('input', { placeholder: '请输入客户姓名', value: '王五' }));
+    addRow('证件号码', new FakeElement('input', { placeholder: '请输入证件号码', value: '320602199001011234' }));
+    addRow('手机号码', new FakeElement('input', { placeholder: '请输入手机号码', value: '13800138000' }));
+    addRow('预约数量', new FakeElement('input', { placeholder: '请输入预约数量', value: '10' }));
+    const dateEditor = new FakeElement('div', { className: 'el-date-editor' });
+    dateEditor.append(new FakeElement('input', { placeholder: '请选择兑换日期', value: '2027-01-06' }));
+    addRow('兑换日期', dateEditor);
+
+    const captchaInput = new FakeElement('input', { placeholder: '请输入附加码' });
+    const captchaImg = new FakeElement('img', { src: sampleImgDataUrl });
+    addRow('附加码', captchaInput, captchaImg);
+
+    const smsInput = new FakeElement('input', { placeholder: '请输入短信验证码' });
+    addRow('短信验证码', smsInput);
+
+    env.loadScripts(entry.js);
+    const respOn = await env.sendRuntimeMessage({
+      action: 'fillAppointment',
+      bankKey: 'bankcomm',
+      ocrSettings: { enabled: true },
+      profile: {
+        userName: '王五',
+        idCard: '320602199001011234',
+        phone: '13800138000',
+        district: '崇川区',
+        appointmentQuantity: 10,
+        appointmentDate: '2027-01-06',
+        branches: { bankcomm: '南通分行营业部' }
+      }
+    });
+
+    assert.equal(respOn.success, true);
+    assert.equal(respOn.captchaStatus, 'filled');
+    assert.equal(respOn.captchaText, 'K8M2');
+    assert.equal(captchaInput.value, 'K8M2');
+    assert.equal(smsInput.value, '');
+    assert.equal(ocrRequests.length, 1);
+    assert.equal(ocrRequests[0].image, sampleImgDataUrl);
+    assert.equal(ocrRequests[0].charsetRange, 6);
+
+    // 开关关闭时跳过 OCR
+    captchaInput.value = '';
+    const respOff = await env.sendRuntimeMessage({
+      action: 'fillAppointment',
+      bankKey: 'bankcomm',
+      ocrSettings: { enabled: false },
+      profile: {
+        userName: '王五',
+        idCard: '320602199001011234',
+        phone: '13800138000',
+        district: '崇川区',
+        appointmentQuantity: 10,
+        appointmentDate: '2027-01-06',
+        branches: { bankcomm: '南通分行营业部' }
+      }
+    });
+    assert.equal(respOff.captchaStatus, 'disabled');
+    assert.equal(captchaInput.value, '');
+    assert.equal(ocrRequests.length, 1);
+  }
+
+  // 2. 邮储 / 工行 / 华夏：各自适配器调用通用 OCR 自动填入图形验证码且不触碰短信验证码
+  const simpleBanks = [
+    { key: 'psbc', url: 'https://pbank.psbc.com/perbank/commemorativeCoinMake.gate', hostPart: 'pbank.psbc.com', code: 'epk3Xu' },
+    { key: 'icbc', url: 'https://jnb.icbc.com.cn/ICBCCOINWEBPC/#/order', hostPart: 'jnb.icbc.com.cn', code: '9G4H' },
+    { key: 'hxb', url: 'https://jnb.hxb.com.cn/zjyw/p/index.html#/', hostPart: 'jnb.hxb.com.cn', code: '7T2Q' }
+  ];
+
+  for (const spec of simpleBanks) {
+    const entry = manifest.content_scripts.find(e => e.matches.some(m => m.includes(spec.hostPart)));
+    const env = createFakeDom({ url: spec.url });
+    const { FakeElement, doc } = env;
+    env.setRuntimeSendHandler(msg => {
+      if (msg.action === 'ocrRecognize') {
+        return { success: true, text: spec.code, elapsedMs: 6 };
+      }
+      return { success: false };
+    });
+
+    const addField = (labelText, el) => {
+      const row = new FakeElement('div', { className: 'form-item' });
+      row.append(new FakeElement('label', { textContent: labelText }), el);
+      doc.body.append(row);
+    };
+
+    addField('客户姓名', new FakeElement('input', { id: spec.key === 'psbc' ? 'name' : 'custName', placeholder: '请输入姓名' }));
+    addField('证件号码', new FakeElement('input', { id: spec.key === 'psbc' ? 'idNo' : 'paperNum', placeholder: '请输入身份证号' }));
+    addField('手机号码', new FakeElement('input', { id: spec.key === 'psbc' ? 'phone' : 'mobileno', placeholder: '请输入手机号' }));
+
+    const branchSel = new FakeElement('select', { id: spec.key === 'icbc' ? 'bankSite' : 'branchField' });
+    branchSel.append(new FakeElement('option', { value: 'b1', textContent: '南通分行营业部' }));
+    addField('兑换网点', branchSel);
+
+    const qtySel = new FakeElement('select', { id: spec.key === 'psbc' ? 'num' : 'exchangeQuanlity' });
+    qtySel.append(new FakeElement('option', { value: '10', textContent: '10枚' }));
+    addField('预约数量', qtySel);
+
+    const dateSel = new FakeElement('select', { id: spec.key === 'icbc' ? 'exchangeTime' : 'dateField' });
+    dateSel.append(new FakeElement('option', { value: '2027-01-06', textContent: '2027-01-06' }));
+    addField('兑换日期', dateSel);
+
+    const captchaRow = new FakeElement('div', { className: 'form-item' });
+    const captchaInput = new FakeElement('input', { id: 'picCode', placeholder: '请输入图形验证码' });
+    const captchaImg = new FakeElement('img', { id: 'picCodeImg', src: sampleImgDataUrl });
+    captchaRow.append(new FakeElement('label', { textContent: '图形验证码' }), captchaInput, captchaImg);
+    doc.body.append(captchaRow);
+
+    const smsInput = new FakeElement('input', { id: 'smsCode', placeholder: '请输入短信验证码' });
+    addField('短信验证码', smsInput);
+
+    env.loadScripts(entry.js);
+    const resp = await env.sendRuntimeMessage({
+      action: 'fillAppointment',
+      bankKey: spec.key,
+      ocrSettings: { enabled: true },
+      profile: {
+        userName: '李四',
+        idCard: '320602199102021234',
+        phone: '13900139000',
+        district: '崇川区',
+        appointmentQuantity: 10,
+        appointmentDate: '2027-01-06',
+        branches: { [spec.key]: '南通分行营业部' }
+      }
+    });
+
+    assert.equal(resp.success, true, `${spec.key} 应成功回填`);
+    assert.equal(resp.captchaStatus, 'filled', `${spec.key} 应自动识别图形验证码`);
+    assert.equal(resp.captchaText, spec.code);
+    assert.equal(captchaInput.value, spec.code);
+    assert.equal(smsInput.value, '');
+  }
 });

@@ -25,7 +25,24 @@
       </div>
       <button id="fillButton" class="primary-button" type="button">一键填写当前页面</button>
       <p id="status" class="status-message" role="status" aria-live="polite"></p>
-      <p class="manual-note">验证码、短信验证、服务须知确认和最终提交由你在银行页面完成。</p>
+      <p class="manual-note">短信验证、服务须知确认和最终提交由你在银行页面完成。</p>
+    </section>
+
+    <section class="section ocr-section" aria-labelledby="ocrTitle">
+      <div class="ocr-row">
+        <div class="ocr-title-group">
+          <h2 id="ocrTitle">自动识别验证码</h2>
+          <div class="ocr-status-row">
+            <span id="ocrStatusDot" class="ocr-dot is-checking" aria-hidden="true"></span>
+            <span id="ocrStatusText" class="ocr-status-text">检测本机服务中…</span>
+            <button id="refreshOcrStatus" class="ocr-refresh-button" type="button" title="重新检测本机识别服务">刷新</button>
+          </div>
+        </div>
+        <label class="toggle-switch" title="开启后一键填写时自动识别图形验证码">
+          <input id="ocrAutoFill" type="checkbox" checked aria-label="自动识别验证码开关">
+          <span class="toggle-slider" aria-hidden="true"></span>
+        </label>
+      </div>
     </section>
 
     <section class="section bank-section" aria-labelledby="banksTitle">

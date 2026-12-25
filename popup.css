@@ -212,6 +212,127 @@ select {
   line-height: 1.5;
 }
 
+.ocr-section {
+  padding: 12px 14px;
+}
+
+.ocr-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ocr-title-group {
+  min-width: 0;
+}
+
+.ocr-title-group h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.ocr-status-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+  font-size: 11px;
+  color: #475467;
+}
+
+.ocr-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #98a2b3;
+}
+
+.ocr-dot.is-online {
+  background: #12b76a;
+  box-shadow: 0 0 0 3px rgba(18, 183, 106, 0.16);
+}
+
+.ocr-dot.is-offline {
+  background: #f04438;
+  box-shadow: 0 0 0 3px rgba(240, 68, 56, 0.14);
+}
+
+.ocr-dot.is-checking {
+  background: #f79009;
+}
+
+.ocr-status-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ocr-refresh-button {
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: #1769d2;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ocr-refresh-button:hover {
+  text-decoration: underline;
+}
+
+.toggle-switch {
+  position: relative;
+  display: inline-block;
+  width: 40px;
+  height: 22px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.toggle-switch input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.toggle-slider {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: #d0d5dd;
+  transition: background-color 0.18s ease;
+}
+
+.toggle-slider::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.2);
+  transition: transform 0.18s ease;
+}
+
+.toggle-switch input:checked + .toggle-slider {
+  background: #1769d2;
+}
+
+.toggle-switch input:checked + .toggle-slider::before {
+  transform: translateX(18px);
+}
+
+.toggle-switch input:focus-visible + .toggle-slider {
+  outline: 2px solid rgba(23, 105, 210, 0.35);
+  outline-offset: 2px;
+}
+
 .bank-links {
   display: grid;
   grid-template-columns: 1fr 1fr;

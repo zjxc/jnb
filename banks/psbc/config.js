@@ -26,7 +26,23 @@
       district: ['.e-select-country'],
       branch: ['#branchSelect .e-select-branch'],
       quantity: ['#num'],
-      date: ['#edateSelect .e-select-edate']
+      date: ['#edateSelect .e-select-edate'],
+      captchaInput: [
+        '#picCode',
+        '#imgCode',
+        '#verifyCode',
+        '#captcha',
+        'input[placeholder*="图形验证码"]'
+      ],
+      captchaImage: [
+        '#picCodeImg',
+        '#imgCodeImg',
+        '#verifyCodeImg',
+        '#captchaImg',
+        'img[src*="captcha" i]',
+        'img[src*="code" i]',
+        'img[src*="verify" i]'
+      ]
     },
     branches: [
       { district: '崇川区', name: '南通市姚港路支行' },

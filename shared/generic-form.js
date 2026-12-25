@@ -382,14 +382,47 @@
       if (nextStepStatus) stepStatus = nextStepStatus;
     }
 
+    let captchaResult = null;
+    if (typeof hooks.fillCaptcha === 'function' && ctx.isCurrentRun()) {
+      captchaResult = await hooks.fillCaptcha({
+        profile,
+        bank,
+        ctx,
+        find,
+        filled,
+        missing,
+        result,
+        stepStatus
+      });
+      if (captchaResult?.status === 'filled') {
+        filled.push(captchaResult.label || '图形验证码');
+      }
+    }
+
+    const captchaLabel = captchaResult?.label || '图形验证码';
+    const captchaReminder = captchaResult?.status === 'filled'
+      ? `已自动识别${captchaLabel}（${captchaResult.text}），请核对并完成短信验证与服务须知确认后再提交。`
+      : captchaResult?.status === 'offline'
+        ? '本机识别服务未启动，验证码、短信验证和服务须知确认请手动完成，检查后再提交。'
+        : captchaResult?.status === 'failed'
+          ? `${captchaLabel}自动识别失败，请手动输入验证码并完成确认后再提交。`
+          : '验证码、短信验证和服务须知确认请手动完成，检查后再提交。';
+
+    if (captchaResult?.status === 'filled' && ctx.isCurrentRun()) {
+      ctx.showStatus(`已自动识别${captchaLabel}：${captchaResult.text}，请核对后继续。`, missing.length ? 'warning' : 'ready');
+    }
+
     return {
       success: true,
       bankName: bank.label,
       filled,
       missing,
       ...result,
+      captchaStatus: captchaResult?.status || 'skipped',
+      captchaText: captchaResult?.text || '',
+      captchaLabel,
       stepStatus,
-      reminder: '验证码、短信验证和服务须知确认请手动完成，检查后再提交。'
+      reminder: captchaReminder
     };
   }
 

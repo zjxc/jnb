@@ -23,7 +23,23 @@
       phone: ['#mobileno'],
       branch: ['#bankSite'],
       quantity: ['#exchangeQuanlity'],
-      date: ['#exchangeTime']
+      date: ['#exchangeTime'],
+      captchaInput: [
+        '#picCode',
+        '#verifyCode',
+        '#imgCode',
+        '#captcha',
+        'input[placeholder*="图形验证码"]',
+        'input[placeholder*="附加码"]'
+      ],
+      captchaImage: [
+        '#picCodeImg',
+        '#verifyImg',
+        '#captchaImg',
+        'img[src*="captcha" i]',
+        'img[src*="verify" i]',
+        'img[src*="code" i]'
+      ]
     },
     branches: [
       { district: '崇川区', name: '南通分行营业部营业室' },

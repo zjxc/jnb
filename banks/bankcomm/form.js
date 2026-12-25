@@ -461,18 +461,30 @@
       }
       (dateAccepted ? filled : missing).push(dom.fieldLabel('date'));
 
+      const captchaResult = await fillBankcommCaptcha(ctx);
+      if (captchaResult?.status === 'filled') {
+        filled.push(captchaResult.label || '附加码');
+      }
+
       let quotaMessage = '';
       if (quota !== null && quota < Number(profile.appointmentQuantity)) {
         quotaMessage = `官网显示“${branchName}”剩余 ${quota}，少于预约数量 ${profile.appointmentQuantity}。`;
       }
       const verificationPending = dateAccepted && !verificationReady;
       const review = missing.length > 0 || Boolean(quotaMessage) || detailsPending || verificationPending;
+      const defaultVerifyReminder = captchaResult?.status === 'filled'
+        ? `已自动识别附加码（${captchaResult.text}），请核对并完成短信验证后手动提交。`
+        : captchaResult?.status === 'offline'
+          ? '本机识别服务未启动，请在官网完成附加码与短信验证，核对后手动提交。'
+          : captchaResult?.status === 'failed'
+            ? '附加码自动识别失败，请在官网手动输入附加码并完成验证后提交。'
+            : '请在官网完成所需验证，核对后手动提交。';
       const reminder = [
         quotaMessage,
         detailsPending ? '请核对官网更新后的网点地址和额度。' : '',
         verificationPending ? '日期已确认，官网尚未显示完整的附加码和短信验证码输入框。请核对表单提示。' : '',
         missing.length ? '请核对未填妥的项目。' : '',
-        review ? '' : '请在官网完成所需验证，核对后手动提交。'
+        review ? '' : defaultVerifyReminder
       ].join('');
       ctx.showStatus(`${filled.length ? '已填写' + filled.join('、') + '。' : ''}${reminder}`, review ? 'warning' : 'ready');
       return {
@@ -482,6 +494,9 @@
         missing,
         dateStatus,
         branchStatus: selected ? 'selected' : branchName ? 'missing' : 'unset',
+        captchaStatus: captchaResult?.status || 'skipped',
+        captchaText: captchaResult?.text || '',
+        captchaLabel: captchaResult?.label || '附加码',
         stepStatus: review ? 'needs-review' : 'complete',
         reminder
       };
@@ -602,6 +617,56 @@
     }
   }
 
+  function findBankcommCaptchaInput(bank) {
+    const dom = JNB.dom;
+    return JNB.ocr.findCaptchaInput({
+      selectors: bank.selectors?.captchaInput || [],
+      strictVisibility: true,
+      labelPattern: /附加码|图形验证码|图片验证码/i,
+      getLabelText(control) {
+        return [
+          control.closest('.el-form-item')?.querySelector('label')?.textContent || '',
+          control.placeholder || '',
+          control.getAttribute('aria-label') || '',
+          dom.nearbyLabelText(control)
+        ].join(' ');
+      }
+    });
+  }
+
+  function findBankcommCaptchaImage(bank, input) {
+    const row = input?.closest('.el-form-item');
+    if (row) {
+      const rowMedia = [...row.querySelectorAll('img, canvas')].find(el => JNB.dom.isVisible(el, true));
+      if (rowMedia) return rowMedia;
+    }
+    return JNB.ocr.findCaptchaImageNear(input, {
+      selectors: bank.selectors?.captchaImage || [],
+      containerSelectors: ['.el-form-item', '.el-row', '.form-row'],
+      strictVisibility: true
+    });
+  }
+
+  function fillBankcommCaptcha(ctx) {
+    if (!JNB.ocr) return Promise.resolve({ status: 'skipped', text: '', label: '附加码' });
+    const bank = ctx.bank;
+    return JNB.ocr.fillCaptcha({
+      ctx,
+      label: '附加码',
+      charsetRange: 6,
+      minLength: 4,
+      maxLength: 6,
+      strictVisibility: true,
+      findInput: () => findBankcommCaptchaInput(bank),
+      findImage: input => findBankcommCaptchaImage(bank, input),
+      applyValue(input, text) {
+        focusControl(input);
+        JNB.dom.setControlValue(input, text, true);
+        blurControl(input);
+      }
+    });
+  }
+
   function fillBankcommLegacyForm(profile, ctx) {
     const dom = JNB.dom;
     return JNB.genericForm.fillAppointment(profile, ctx, {
@@ -639,7 +704,8 @@
             : 'needs-review';
         }
         return 'complete';
-      }
+      },
+      fillCaptcha: ({ ctx: formCtx }) => fillBankcommCaptcha(formCtx)
     });
   }
 
